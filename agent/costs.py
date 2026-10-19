@@ -22,7 +22,7 @@ PRICES = {
     "claude-haiku-5-5": (0.10, 0.01, 0.50),
 }
 WEB_SEARCH_USD = float(os.getenv("WEB_SEARCH_USD", "0.01"))  # estimativa por busca
-AGENTS = {"openai": "OpenAI", "reviewer": "Revisor", "video": "Agent Vídeo", "photos": "Fotos"}
+AGENTS = {"openai": "OpenAI", "reviewer": "Revisor", "video": "Agent Vídeo", "photos": "Fotos", "runway": "Runway"}
 
 current: contextvars.ContextVar["Meter | None"] = contextvars.ContextVar("cost_meter", default=None)
 
@@ -90,6 +90,13 @@ def record(model: str, usage, searches: int = 0, image: bool = False) -> None:
     m = current.get()
     if m is not None:
         m.add(model, usage, searches, image)
+
+
+def record_usd(agent: str, usd: float) -> None:
+    """Serviço cobrado por unidade (ex.: créditos do Runway), já convertido em dólar."""
+    m = current.get()
+    if m is not None:
+        m._add(agent, usd, 0, 0, 0, 0, False)
 
 
 def record_claude(model: str, usage, agent: str) -> None:

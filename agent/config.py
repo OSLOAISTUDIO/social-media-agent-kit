@@ -50,6 +50,10 @@ class Config:
     photo_source: str = _env("PHOTO_SOURCE", "library")  # library | generate
     # Busca de fotos grátis em alta resolução (Pexels) para os layouts com foto; sem a chave, só a biblioteca
     pexels_api_key: str = _env("PEXELS_API_KEY")
+    # Runway (opcional, pago): fotos geradas e capa animada; o bot pergunta a cada tema se usa ou segue no free
+    runway_api_key: str = _env("RUNWAY_API_KEY")
+    runway_image_model: str = _env("RUNWAY_IMAGE_MODEL", "gen4_image")
+    runway_video_model: str = _env("RUNWAY_VIDEO_MODEL", "gen4_turbo")
     # ChatGPT Images 2: usado no slide de ilustração/diagrama de todo post
     illustration_model: str = _env("OPENAI_ILLUSTRATION_MODEL", "gpt-image-2")
     illustration_quality: str = _env("OPENAI_ILLUSTRATION_QUALITY", "high")

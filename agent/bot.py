@@ -29,7 +29,8 @@ from telegram.constants import ParseMode
 from telegram.error import NetworkError, RetryAfter, TimedOut
 from telegram.ext import Application, CallbackQueryHandler, CommandHandler, ContextTypes, MessageHandler, filters
 
-from . import claude, content, costs, db, layouts, llm, photos, prompts, publisher, research, reviewer, video, watchdog, xarm
+from . import (claude, content, costs, db, layouts, llm, photos, prompts, publisher, research, reviewer, runway, video,
+               watchdog, xarm)
 from .config import BRAND_NAME, brand, cfg
 from .models import Intent, ScheduleParse
 
@@ -331,12 +332,14 @@ async def send_preview(ctx, chat_id: int, post_id: int):
         media = [InputMediaPhoto(publisher.to_jpeg(Path(f)).read_bytes(), caption=name if j == 0 else None)
                  for j, f in enumerate(li["images"][:10])]
         await part("LinkedIn", lambda: retry(lambda: ctx.bot.send_media_group(chat_id, media), attempts=2))
-    vid = c["_render"].get("video")
-    if vid and Path(vid["mp4"]).exists():
-        cap = f"Slide {vid['index'] + 1} animado: vai como vídeo no carrossel do Instagram (LinkedIn e stories usam a imagem)."
-        await part("vídeo", lambda: retry(lambda: ctx.bot.send_video(
-            chat_id, Path(vid["mp4"]).read_bytes(), caption=cap, supports_streaming=True, width=1080, height=1350),
-            attempts=2))
+    for key, label in (("cover_video", "Capa animada (Runway)"), ("video", None)):
+        vid = c["_render"].get(key)
+        if vid and Path(vid["mp4"]).exists():
+            what = label or f"Slide {vid['index'] + 1} animado"
+            cap = f"{what}: vai como vídeo no carrossel do Instagram (LinkedIn e stories usam a imagem)."
+            await part("vídeo", lambda vid=vid, cap=cap: retry(lambda: ctx.bot.send_video(
+                chat_id, Path(vid["mp4"]).read_bytes(), caption=cap, supports_streaming=True, width=1080, height=1350),
+                attempts=2))
     await send_captions(ctx, chat_id, c, part)
     await send_approval(ctx, chat_id, post_id, failed)
 
@@ -389,6 +392,11 @@ async def send_approval(ctx, chat_id: int, post_id: int, failed: list[str] | Non
         note += f"\n⚠️ {e(c['_layout_note'])}"
     if photos.credit_line(c.get("_photo")):
         note += f"\nFotos: {e(photos.credit_line(c['_photo']))}"
+    rw = c.get("_runway")
+    if c.get("_media") == "runway" and rw:
+        note += f"\nRunway: {rw.get('credits', 0)} créditos neste post."
+        if rw.get("error"):
+            note += f"\n⚠️ Runway falhou, essa parte saiu no free: {e(rw['error'][:160])}"
     li = c["_render"].get("linkedin")
     if li and li["format"] == "text" and "linkedin" in cfg.networks:
         note += "\nLinkedIn: só texto (a legenda abaixo, sem arte)."
@@ -454,11 +462,12 @@ async def parse_when(ctx, chat_id: int, post_id: int, text: str, kind: str = "po
          Btn("🚀 Postar agora", callback_data=f"pub:{post_id}:now")]]))
 
 
-async def create_post(ctx, chat_id: int, topic_id: int):
-    await say(ctx, chat_id, "Tema aprovado. Escrevendo o carrossel, stories e legendas.")
+async def create_post(ctx, chat_id: int, topic_id: int, media: str = "free"):
+    extra = " As fotos e a capa animada vêm do Runway (leva alguns minutos a mais)." if media == "runway" else ""
+    await say(ctx, chat_id, "Tema aprovado. Escrevendo o carrossel, stories e legendas." + extra)
     meter = costs.Meter()
     costs.current.set(meter)
-    post_id = await content.create(topic_id)
+    post_id = await content.create(topic_id, media)
     db.add_cost("post", post_id, meter.as_dict())
     await send_preview(ctx, chat_id, post_id)
 
@@ -509,7 +518,9 @@ async def do_publish(ctx, chat_id: int, post_id: int, mode: str, when: datetime 
         resumo = f"Publicando agora pelo {via}"
     else:
         resumo = f"Agendado no {via} para {fmt(when)}"
-    vid = " com o slide animado em vídeo" if p["content"]["_render"].get("video") else ""
+    r = p["content"]["_render"]
+    vid = " com a capa animada" if r.get("cover_video") else ""
+    vid += (" e" if vid else " com") + " o slide animado em vídeo" if r.get("video") else ""
     li = " e o post do LinkedIn" if "linkedin" in cfg.networks else ""
     await say(ctx, chat_id, f"Feito. {resumo}: carrossel no Instagram{vid}, {out['stories']} stories "
                             f"(mesmos slides do feed){li} ({len(out['posts'])} publicações).\n"
@@ -959,7 +970,19 @@ async def on_button(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     elif kind == "ap":
         tid = int(args[0])
         db.set_topic_status(tid, "approved")
+        if runway.enabled():  # pago: a escolha é do humano, post a post
+            await say(ctx, chat_id, "Tema aprovado. <b>Gero as imagens e a capa animada deste post com o Runway "
+                                    "ou sigo com o free?</b>\nRunway: fotos geradas para o conteúdo e capa em vídeo "
+                                    "(consome créditos da conta Runway). Free: fotos grátis do Pexels ou da marca e a "
+                                    "animação do Agent Vídeo.",
+                      Kb([[Btn("🎬 Gerar com Runway", callback_data=f"md:{tid}:runway"),
+                           Btn("🆓 Seguir com o free", callback_data=f"md:{tid}:free")]]))
+            return
         background(ctx, chat_id, create_post(ctx, chat_id, tid), "criar o post")
+
+    elif kind == "md":
+        media = "runway" if args[1] == "runway" else "free"
+        background(ctx, chat_id, create_post(ctx, chat_id, int(args[0]), media), "criar o post")
 
     elif kind == "rj":
         t = db.topic(int(args[0]))

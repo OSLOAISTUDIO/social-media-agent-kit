@@ -2,6 +2,22 @@
 
 Para atualizar uma instalação existente: [UPDATE.md](UPDATE.md) (em resumo, `./scripts/update.sh`).
 
+## 1.3.0 · 2026-10-19
+
+**Conector Runway (opcional, pago).** Com `RUNWAY_API_KEY`, a cada tema aprovado o bot pergunta:
+[Gerar com Runway] ou [Seguir com o free].
+
+- Runway: fotos de capa e CTA geradas para o conteúdo (`gen4_image`, 3:4, ampliadas 2× com o upscale do
+  Runway) e **capa animada**: o vídeo do Runway (`gen4_turbo`, 5 s) com a camada de texto da capa por
+  cima, como vídeo no carrossel do Instagram. Layout da vez sem foto: vai o próximo com foto.
+- Créditos do Runway na prévia e no custo do post ("Runway"); versões que mantêm a foto reaproveitam o
+  vídeo, sem gastar de novo.
+- Sem crédito ou com falha, a parte que falhou sai no free (fotos do Pexels/da marca, capa em imagem), com
+  aviso na prévia. `check_setup` mostra o saldo de créditos; teste novo `tests.test_runway`.
+
+Depois de atualizar: opcional. Para ligar, `./scripts/set_secrets.sh agent RUNWAY_API_KEY` (chave em
+dev.runwayml.com, com créditos). Sem a chave nada muda.
+
 ## 1.2.0 · 2026-10-15
 
 **Layouts em rodízio, LinkedIn com peça própria e fotos da web.** Spec: `docs/spec-1.2-layouts-e-imagens.md`.

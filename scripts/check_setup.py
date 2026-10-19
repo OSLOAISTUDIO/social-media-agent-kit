@@ -49,6 +49,15 @@ async def main():
         else:
             ok("Pexels (fotos)", True, "sem PEXELS_API_KEY: capas usam só assets/photos (opcional)")
 
+        # Runway (opcional, pago): fotos geradas e capa animada quando o humano escolhe no Telegram
+        if cfg.runway_api_key:
+            r = await c.get("https://api.dev.runwayml.com/v1/organization",
+                            headers={"Authorization": f"Bearer {cfg.runway_api_key}", "X-Runway-Version": "2024-11-06"})
+            ok("Runway", r.status_code == 200,
+               f"{r.json().get('creditBalance', '?')} créditos" if r.status_code == 200 else str(r.status_code))
+        else:
+            ok("Runway", True, "sem RUNWAY_API_KEY: todo post segue no free (opcional)")
+
         # Supabase: cria o bucket público se não existir (--fix), sobe um arquivo de teste, lê e apaga
         sb = {"Authorization": f"Bearer {cfg.supabase_key}", "apikey": cfg.supabase_key}
         if "--fix" in sys.argv:

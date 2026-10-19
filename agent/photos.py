@@ -17,7 +17,7 @@ from pathlib import Path
 import httpx
 from pydantic import BaseModel, Field
 
-from . import claude, db, llm
+from . import claude, db, llm, runway
 from .config import brand, cfg
 from .render import renderer
 
@@ -166,6 +166,18 @@ async def for_layout(content: dict, layout: dict, out_dir: Path) -> tuple[tuple[
     (None, None) quando o layout não usa imagem ou nada serviu."""
     if layout["image"] == "none":
         return (None, None), {}
+    if content.get("_media") == "runway":
+        rw = content.setdefault("_runway", {"credits": 0})
+        try:
+            cover, c1 = await runway.image(content, out_dir / "photos" / "runway-cover.png", "Opening shot")
+            cta, c2 = await runway.image(content, out_dir / "photos" / "runway-cta.png",
+                                         "Closing shot of the same scene, different angle")
+            rw["credits"] += c1 + c2
+            gen = {"source": "Runway", "author": "gerada", "author_url": "", "page_url": ""}
+            return (cover, cta), {"credits": [{**gen, "slot": "capa"}, {**gen, "slot": "CTA"}], "pool": []}
+        except runway.RunwayError as ex:  # sem crédito ou falha: o post segue no caminho free
+            log.warning("Runway falhou nas fotos, segue no free: %s", ex)
+            rw["error"] = str(ex)
     src = source()
     if layout["image"] == "illustration" or src == "generate":
         return await generate(content, out_dir), {}

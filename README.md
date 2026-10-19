@@ -42,6 +42,9 @@ Revisor        Classifica: dentro do tema-macro? o que a pesquisa diz está nas 
 Telegram       Tema com: por que agora, dados com fonte, aplicações práticas, pegada narrativa,
                sinopse, roteiro, pilar e parecer do Revisor. [Aprovar] [Outra ideia] [Direcionar]
       │
+Runway?        Com RUNWAY_API_KEY: [Gerar com Runway] (fotos geradas + capa animada, pago) ou
+               [Seguir com o free] (fotos do Pexels/da marca e o Agent Vídeo)
+      │
 Revisor        Revisa a ideia de como montar o post (o ajuste vira orientação da escrita)
       │
 Layout         Próximo layout do rodízio (3 capas diferentes no Instagram; peça própria no LinkedIn)
@@ -139,6 +142,16 @@ brands/<slug>/
   (a prévia avisa). `[photos]` no `brand.toml` escolhe a fonte e o que evitar. O Unsplash fica de
   fora: as diretrizes da API exigem hotlink e vetam uso automatizado.
 - Guia para converter as referências da empresa em templates: `brands/_template/layouts/README.md`.
+
+## Runway (opcional, pago)
+
+Com `RUNWAY_API_KEY`, a cada tema aprovado o bot pergunta se o post sai com o Runway ou no free.
+No Runway, a capa e o CTA ganham fotos geradas para o conteúdo (`gen4_image` em 3:4, ampliadas 2× para
+o render) e a capa vira vídeo: o Runway anima a foto (`gen4_turbo`, 5 s) e o agente põe por cima a
+camada de texto da capa, saindo como vídeo no carrossel do Instagram (stories e LinkedIn usam a imagem).
+Se o layout da vez não usa foto, o post vai no próximo layout com foto. A prévia mostra os créditos
+gastos e o custo entra como "Runway". Sem crédito ou com falha, a parte que falhou sai no free, com
+aviso. Modelos: `RUNWAY_IMAGE_MODEL` e `RUNWAY_VIDEO_MODEL`.
 
 ## Pesquisa: do curto prazo ao macro
 

@@ -38,7 +38,7 @@ Como quero que você trabalhe:
 5. Chaves: nunca peça nem leia chaves no chat. Eu cadastro com `./scripts/set_secrets.sh agent`
    (digitação oculta, direto na plataforma da empresa; no Railway, o script faz isso). Contas necessárias: Telegram (bot no @BotFather + grupo),
    OpenAI, Anthropic (Revisor, Agent Vídeo e escolha de fotos; sem crédito o post segue sem eles),
-   Pexels (fotos grátis, opcional), Apify (opcional),
+   Pexels (fotos grátis, opcional), Runway (fotos geradas e capa animada, pago, opcional), Apify (opcional),
    Buffer (Instagram, LinkedIn e, se usar, X) e Supabase (bucket público).
 6. Rode `scripts.check_setup --fix` com as variáveis da plataforma carregadas (no Railway:
    `railway run --service agent <venv>/bin/python -m scripts.check_setup --fix`) e só siga quando

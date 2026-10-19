@@ -94,14 +94,15 @@ def assign() -> dict:
     return {n: lid for n in ("instagram", "linkedin") if (lid := following(n, _last_used(n)))}
 
 
-def without_photo(network: str, current: str) -> str | None:
-    """Próximo layout do rodízio que não precisa de foto real (quando a busca não achou foto boa)."""
+def without_photo(network: str, current: str, photo: bool = False) -> str | None:
+    """Próximo layout do rodízio que não precisa de foto real (quando a busca não achou foto boa) ou,
+    com photo=True, o próximo que usa foto (post com Runway)."""
     rot = rotation(network)
     cat = catalog(network)
     start = rot.index(current) if current in rot else -1
     for k in range(1, len(rot) + 1):
         lid = rot[(start + k) % len(rot)]
-        if cat[lid]["image"] != "photo":
+        if (cat[lid]["image"] == "photo") == photo:
             return lid
     return None
 

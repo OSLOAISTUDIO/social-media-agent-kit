@@ -208,7 +208,7 @@ async def _buffer_post(client: httpx.AsyncClient, channel: str, text: str, asset
 
 async def publish_buffer(c: dict, feed_urls: list[str], story_urls: list[str], pdf_url: str | None,
                          when: datetime, now: bool = False, li_urls: list[str] | None = None,
-                         video: dict | None = None) -> list[dict]:
+                         video: dict | list[dict] | None = None) -> list[dict]:
     out = []
     async with httpx.AsyncClient(timeout=120, headers={"Authorization": f"Bearer {cfg.buffer_api_key}"}) as bf:
         ch = await buffer_channels(bf)
@@ -261,12 +261,13 @@ async def publish_buffer(c: dict, feed_urls: list[str], story_urls: list[str], p
     return out
 
 
-def feed_assets(feed_urls: list[str], video: dict | None) -> list[dict]:
-    """Imagens do carrossel; o slide animado (se houver) entra como vídeo, com a peça estática de capa."""
+def feed_assets(feed_urls: list[str], video: dict | list[dict] | None) -> list[dict]:
+    """Imagens do carrossel; slide animado e capa animada (se houver) entram como vídeo, com a peça
+    estática como capa do vídeo."""
     assets = [{"image": {"url": u}} for u in feed_urls]
-    if video and video.get("url") and 0 <= video["index"] < len(assets):
-        poster = feed_urls[video["index"]]
-        assets[video["index"]] = {"video": {"url": video["url"], "thumbnailUrl": poster}}
+    for v in (video if isinstance(video, list) else [video] if video else []):
+        if v.get("url") and 0 <= v["index"] < len(assets):
+            assets[v["index"]] = {"video": {"url": v["url"], "thumbnailUrl": feed_urls[v["index"]]}}
     return assets
 
 
@@ -391,11 +392,12 @@ async def publish(post_id: int, when: datetime, now: bool = False) -> dict:
             if cfg.publisher == "buffer" and "linkedin" in cfg.networks:
                 li_urls = [await upload(st, j, f"{prefix}/linkedin/{j.name}") for j in (to_jpeg(f, None) for f in feed)]
         # Slide animado do Agent Vídeo: MP4 no lugar da imagem estática do carrossel do Instagram
-        video = None
-        rv = c["_render"].get("video")
-        if cfg.publisher == "buffer" and rv and rv.get("mp4") and Path(rv["mp4"]).exists():
-            mp4 = Path(rv["mp4"])
-            video = {"index": rv["index"], "url": await upload(st, mp4, f"{prefix}/feed/{mp4.name}")}
+        video = []
+        for key in ("video", "cover_video"):  # slide animado (Agent Vídeo) e capa animada (Runway)
+            rv = c["_render"].get(key)
+            if cfg.publisher == "buffer" and rv and rv.get("mp4") and Path(rv["mp4"]).exists():
+                mp4 = Path(rv["mp4"])
+                video.append({"index": rv["index"], "url": await upload(st, mp4, f"{prefix}/feed/{mp4.name}")})
 
     if cfg.publisher == "metricool":
         posts = await publish_metricool(c, feed_urls, story_urls, when, li_urls=li_urls)

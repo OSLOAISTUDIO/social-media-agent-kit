@@ -136,6 +136,30 @@ async def render(content: dict, pillar: str, photos: tuple[Path, Path], out_dir:
     return result
 
 
+# Camada de texto da capa para a capa animada (Runway): sem a foto e com fundo transparente.
+LAYER_CSS = """
+html, body { background: transparent !important; }
+.art[data-layout="cover"], .art[data-layout="cover"] .photo-box { background: transparent !important; }
+.art[data-layout="cover"] .photo { visibility: hidden; }
+"""
+
+
+async def render_cover_layer(content: dict, pillar: str, photos: tuple[Path, Path], out: Path) -> Path:
+    """PNG 1080 × 1350 da capa só com texto, logo e véu (alfa), para ir por cima do vídeo."""
+    out.parent.mkdir(parents=True, exist_ok=True)
+    html_path = out.with_suffix(".html")
+    html_path.write_text(build_html(content, pillar, photos, False), encoding="utf-8")
+    async with async_playwright() as p:
+        browser = await p.chromium.launch()
+        page = await browser.new_page(viewport={"width": 1300, "height": 2100}, device_scale_factor=1)
+        await page.goto(html_path.as_uri())
+        await page.wait_for_function("window.__ready === true", timeout=20000)
+        await page.add_style_tag(content=LAYER_CSS)
+        await page.locator("#slide-01").screenshot(path=str(out), omit_background=True)
+        await browser.close()
+    return out
+
+
 async def render_linkedin(piece: dict, layout: dict, photo: Path | None, out_dir: Path) -> dict:
     """Peça própria do LinkedIn (layouts/linkedin/<id>/piece.html.j2): PNGs em 2× e, no formato
     document, o PDF vetorial. Devolve {'format', 'images', 'pdf', 'overflow'}."""

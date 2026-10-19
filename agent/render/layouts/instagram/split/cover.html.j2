@@ -1,7 +1,7 @@
 {# Foto na metade de cima, texto no fundo da marca embaixo. Sem foto, a metade de cima fica na cor de superfície. #}
 {% set ph = 860 if story else 700 %}
 <section class="art" id="slide-{{ '%02d' % (i + 1) }}" data-layout="cover" data-cover="split">
-  <div style="position: absolute; left: 0; right: 0; top: 0; height: {{ ph }}px; background: var(--surface); overflow: hidden;">
+  <div class="photo-box" style="position: absolute; left: 0; right: 0; top: 0; height: {{ ph }}px; background: var(--surface); overflow: hidden;">
     {% if photo_cover %}<img class="photo" src="{{ photo_cover }}" alt="">{% endif %}
   </div>
   <div class="pad" style="padding-top: {{ ph + 56 }}px;">

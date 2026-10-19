@@ -43,6 +43,7 @@ O kit não traz tema de conteúdo pré-definido: o setup pergunta o **tema-macro
 | Anthropic (API) | Revisor (Claude Sonnet) e Agent Vídeo (Claude Opus) | cerca de US$ 0,10 a 0,60 por post |
 | Apify | Google Trends, Reddit, X, Instagram | plano grátis (US$ 5/mês de crédito) |
 | Pexels (API) | fotos grátis em alta resolução para os layouts com foto | grátis (opcional) |
+| Runway (API) | fotos geradas e capa animada, quando o time escolhe no Telegram | créditos pré-pagos (opcional) |
 | Buffer | publicar no Instagram, LinkedIn e X | grátis até 3 canais |
 | Supabase | hospedar as imagens para o Buffer | grátis |
 | Telegram | bot de aprovação + grupo do time | grátis |

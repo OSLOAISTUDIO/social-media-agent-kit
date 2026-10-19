@@ -7,7 +7,7 @@ import logging
 import re
 from pathlib import Path
 
-from . import db, illustration, layouts, llm, photos, prompts, reviewer, video
+from . import db, illustration, layouts, llm, photos, prompts, reviewer, runway, video
 from .config import brand, cfg
 from .models import Captions, EditorialReview, LinkedInPiece, PostContent
 from .render import renderer
@@ -29,7 +29,7 @@ if LANG.get("brand_regex"):
     CHECKS.append((re.compile(LANG["brand_regex"]), LANG.get("brand_regex_msg", "grafia do nome da marca")))
 
 
-META = ("_review", "_reviewer", "_video", "_layout", "_photo", "_layout_note")  # sobrevivem às reescritas e ao render
+META = ("_review", "_reviewer", "_video", "_layout", "_photo", "_layout_note", "_media", "_runway")  # sobrevivem às reescritas e ao render
 
 
 def clean(content: dict) -> dict:
@@ -164,13 +164,14 @@ async def _photos(content: dict, out_dir: Path):
 
 def _carry(new: dict, old: dict, photos_kept: bool = True) -> dict:
     """Layout (e o registro das fotos, se elas foram mantidas) passam para a nova versão do post."""
-    for k in ("_layout", "_layout_note") + (("_photo",) if photos_kept else ()):
+    for k in ("_layout", "_layout_note", "_media") + (("_photo", "_runway") if photos_kept else ()):
         if k in old:
             new[k] = old[k]
     return new
 
 
-async def create(topic_id: int) -> int:
+async def create(topic_id: int, media: str = "free") -> int:
+    """media: "runway" (fotos geradas e capa animada no Runway) ou "free" (Pexels/biblioteca e Agent Vídeo)."""
     t = db.topic(topic_id)
     topic = t["payload"]
     # Revisor, etapa 2: a ideia de como montar o post. O pedido de ajuste vira orientação obrigatória.
@@ -180,6 +181,9 @@ async def create(topic_id: int) -> int:
         brief["orientacoes_obrigatorias_do_revisor"] = plan_rv["change_request"]
         plan_rv["applied"] = True
     lay = layouts.assign()
+    if media == "runway" and layouts.get("instagram", lay.get("instagram"))["image"] != "photo":
+        # Runway pedido para este post: usa o próximo layout com foto (o rodízio segue dele)
+        lay["instagram"] = layouts.without_photo("instagram", lay["instagram"], photo=True) or lay["instagram"]
     brief["capa_deste_post"] = layouts.prompt_hint(layouts.get("instagram", lay.get("instagram")))
     topic_json = json.dumps(brief, ensure_ascii=False, indent=1)
     content = await _ask(prompts.CONTENT.format(topic=topic_json, design=prompts.design(), site=cfg.site_url))
@@ -188,6 +192,7 @@ async def create(topic_id: int) -> int:
     content = await _with_video(content, topic)
     content["_reviewer"] = {"plan": plan_rv} if plan_rv else {}
     content["_layout"] = lay
+    content["_media"] = media
     post_id = await _save(topic_id, topic["pillar"], content, version=1)
     return await _review_post(post_id, topic)
 
@@ -338,6 +343,8 @@ async def _save(topic_id: int, pillar: str, content: dict, version: int, photos:
                                  int(content["slides"][mi].get("motion_seconds") or cfg.video_seconds))
         result["video"] = {"index": mi, "mp4": str(mp4)} if mp4 else None
     content.update(meta)
+    if content.get("_media") == "runway" and pics[0] and layouts.of(content, "instagram")["image"] != "none":
+        result["cover_video"] = await _runway_cover(content, pillar, pics, out_dir)
     li = layouts.of(content, "linkedin")
     if li:
         if li["format"] != "text":
@@ -353,6 +360,24 @@ async def _save(topic_id: int, pillar: str, content: dict, version: int, photos:
     content["_render"] = result
     content["_pillar"] = pillar
     return db.add_post(topic_id, content, str(out_dir), [str(p) for p in pics if p], version)
+
+
+async def _runway_cover(content: dict, pillar: str, pics, out_dir: Path) -> dict | None:
+    """Capa animada: vídeo do Runway a partir da foto da capa + camada de texto da capa por cima.
+    O vídeo cru fica ao lado da foto e é reaproveitado nas versões que mantêm a foto."""
+    rw = content.setdefault("_runway", {"credits": 0})
+    raw = pics[0].with_name(pics[0].stem + "-runway.mp4")
+    try:
+        if not raw.exists():
+            _, cr = await runway.video_from(pics[0], raw)
+            rw["credits"] = rw.get("credits", 0) + cr
+        layer = await renderer.render_cover_layer(content, pillar, pics, out_dir / "cover-layer.png")
+        mp4 = await runway.compose(raw, layer, out_dir / "feed" / "carrossel-01.mp4")
+        return {"index": 0, "mp4": str(mp4)}
+    except runway.RunwayError as ex:
+        log.warning("Runway falhou na capa animada, capa sai como imagem: %s", ex)
+        rw["error"] = str(ex)
+        return None
 
 
 def _li_problems(piece: dict) -> list[str]:
