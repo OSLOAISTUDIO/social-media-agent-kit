@@ -44,20 +44,26 @@ Telegram       Tema com: por que agora, dados com fonte, aplicações práticas,
       │
 Revisor        Revisa a ideia de como montar o post (o ajuste vira orientação da escrita)
       │
+Layout         Próximo layout do rodízio (3 capas diferentes no Instagram; peça própria no LinkedIn)
+      │
 Criação        7 a 9 slides (capa, conteúdo, 1 ilustração isométrica com gpt-image-2, CTA) +
                legendas Instagram e LinkedIn → revisão editorial automática (7 critérios, nota 8+)
                → checagem de linguagem → Agent Vídeo decide se entra um slide animado (Claude Opus)
+               → foto da capa: busca grátis no Pexels escolhida por visão (Claude), só nos layouts com foto
                → render em 2× (feed 4:5 e stories 9:16) + PDF vetorial + MP4 do slide animado
+               → peça do LinkedIn (documento, imagem única ou só texto) no layout LinkedIn da marca
       │
 Revisor        Revisa o post pronto (texto + peças): 1 pedido de ajuste, aplicado antes de você ver
       │
 Telegram       Prévia com custo por agente (OpenAI, Revisor em destaque, Agent Vídeo), pareceres e
                as FONTES do post (as legendas não citam fontes).
                [Aprovar post] [Pedir ajustes] [Outra legenda] [Direcionar legenda]
+               [Trocar layout] [Outra foto] (só re-renderizam, sem custo de texto)
       │
 Quando?        [Postar agora] [Próximo horário da grade] [Escolher dia e horário (texto livre)]
       │
-Buffer         Carrossel no Instagram (JPEG), stories com os mesmos slides, LinkedIn em PDF.
+Buffer         Carrossel no Instagram (JPEG), stories com os mesmos slides, LinkedIn com a peça
+               própria (sem [linkedin] no brand.toml, o carrossel em PDF).
                Confere a fila antes; depois do horário confirma no grupo com os links ou mostra
                o erro com [Tentar de novo] [Esquecer].
 ```
@@ -104,7 +110,9 @@ brands/<slug>/
   knowledge/               documentos da marca (lidos em todo post; o modelo também pode consultar)
   assets/fonts/            fonte da marca (opcional; sem ela usa Inter)
   assets/logo/             logo claro (sobre foto/fundo escuro) e escuro (sobre fundo claro)
-  assets/photos/           fotos para capa e CTA (opcional; sem elas, fundo sólido)
+  assets/photos/           fotos para capa e CTA (opcional; com PEXELS_API_KEY o agente busca fotos na web)
+  layouts/                 layouts da empresa (capas do Instagram, peça do LinkedIn), feitos no setup
+                           a partir das referências dela; sem eles, os prontos do kit
   assets/style/            imagem de referência de estilo para as ilustrações (opcional, recomendada)
   apify_sources.json       termos e comunidades do setor para Google Trends, Reddit e X
   reference_sources.json   criadores de conteúdo que a marca acompanha (opcional)
@@ -115,6 +123,22 @@ brands/<slug>/
 - `brands/_template/`: modelo usado por `./scripts/new_brand.sh <slug> "<Nome>"`, que **pergunta o
   tema-macro** e monta a pesquisa (Google News, Hacker News, Google Trends, X) a partir dele.
 - `python -m scripts.check_brand <slug>` lista o que falta no pacote.
+
+## Layouts e fotos
+
+- **Instagram**: `[instagram] rotation` no `brand.toml` lista os layouts em rodízio (recomendado: 3).
+  Cada post usa o seguinte ao do último post (esperando aprovação, aprovado ou publicado; versões
+  substituídas não contam). O layout muda principalmente a capa; um `style.css` opcional varia os
+  slides internos. Prontos do kit: `foto-cheia`, `tipografico` (sem foto) e `split`.
+- **LinkedIn**: `[linkedin] rotation` com `documento` (PDF próprio, mais denso), `destaque` (uma imagem
+  com o insight principal) ou `texto` (só a legenda). Em "Pedir ajustes", um pedido que começa com
+  "no LinkedIn" refaz só essa peça.
+- **Fotos**: com `PEXELS_API_KEY`, layouts com foto buscam fotos grátis em alta resolução (lado menor
+  ≥ 2160 px na foto sangrada), não repetem as dos últimos 30 posts e são escolhidas por visão pelo
+  Claude Sonnet. Sem foto boa: biblioteca `assets/photos` e, por último, o próximo layout sem foto
+  (a prévia avisa). `[photos]` no `brand.toml` escolhe a fonte e o que evitar. O Unsplash fica de
+  fora: as diretrizes da API exigem hotlink e vetam uso automatizado.
+- Guia para converter as referências da empresa em templates: `brands/_template/layouts/README.md`.
 
 ## Pesquisa: do curto prazo ao macro
 

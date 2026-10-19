@@ -27,7 +27,11 @@ O kit não traz tema de conteúdo pré-definido: o setup pergunta o **tema-macro
 - Apresentação da empresa: quem é, o que oferece, para quem, como fala, o que nunca dizer.
 - 2 a 4 pilares ou serviços (aparecem no último slide de todo post).
 - Identidade visual: cores (fundo, texto, acento), arquivo da fonte, logo claro e escuro.
-- Fotos para capa e CTA (ou autorização para usar um banco de imagens específico).
+- Fotos para capa e CTA (opcional: com `PEXELS_API_KEY`, o agente busca fotos grátis em alta resolução
+  que combinam com cada post).
+- **Layouts**: 3 referências de capa do Instagram (o agente alterna entre elas para o feed não ficar
+  repetitivo) e 1 a 3 referências do LinkedIn (peça própria, diferente do carrossel), com uma frase
+  sobre cada uma. Sem referências, valem os layouts prontos do kit.
 - 2 ou 3 criadores de conteúdo de referência do setor (YouTube e/ou Instagram).
 - Site, @ do Instagram e página do LinkedIn.
 
@@ -38,6 +42,7 @@ O kit não traz tema de conteúdo pré-definido: o setup pergunta o **tema-macro
 | OpenAI (API) | pesquisa, escrita, ilustrações | cerca de US$ 0,20 a 0,40 por post |
 | Anthropic (API) | Revisor (Claude Sonnet) e Agent Vídeo (Claude Opus) | cerca de US$ 0,10 a 0,60 por post |
 | Apify | Google Trends, Reddit, X, Instagram | plano grátis (US$ 5/mês de crédito) |
+| Pexels (API) | fotos grátis em alta resolução para os layouts com foto | grátis (opcional) |
 | Buffer | publicar no Instagram, LinkedIn e X | grátis até 3 canais |
 | Supabase | hospedar as imagens para o Buffer | grátis |
 | Telegram | bot de aprovação + grupo do time | grátis |
@@ -72,22 +77,28 @@ desligado até você listar as comunidades do tema em `apify_sources.json`. Sem 
 
 1. Preencha `brands/<slug>/brand.toml` (tudo marcado PENDENTE) e `knowledge/marca.md`.
 2. Coloque fontes, logos, fotos e a referência de ilustração em `assets/`.
-3. Ajuste `apify_sources.json` (termos e comunidades do setor) e `reference_sources.json`.
+3. **Layouts.** Guarde as referências da empresa em `layouts/<rede>/<id>/ref/` e converta cada uma em
+   template (`cover.html.j2` no Instagram, `piece.html.j2` no LinkedIn), seguindo
+   `brands/<slug>/layouts/README.md`. Declare a ordem do rodízio em `[instagram]` e `[linkedin]` no
+   `brand.toml`. Sem referências, o rodízio usa os prontos do kit (`foto-cheia`, `tipografico`,
+   `split`; no LinkedIn, `documento`, `destaque` ou `texto`).
+4. Ajuste `apify_sources.json` (termos e comunidades do setor) e `reference_sources.json`.
    Para uma pesquisa mais macro, veja "Pesquisa: do curto prazo ao macro" no README (`scope`,
    `weights`, `news_days` e janelas maiores no Apify).
-4. Confira o que falta:
+5. Confira o que falta:
 
 ```bash
 ~/.venvs/social-media-agent/bin/python -m scripts.check_brand <slug>
 ```
 
-5. Veja as peças sem gastar API (usa `tests/sample_post.json` ou `tests/sample_post_<slug>.json`):
+6. Veja as peças sem gastar API (usa `tests/sample_post.json` ou `tests/sample_post_<slug>.json`),
+   uma pasta por layout, para comparar com as referências:
 
 ```bash
-BRAND=<slug> ~/.venvs/social-media-agent/bin/python -m tests.render_sample
+BRAND=<slug> ~/.venvs/social-media-agent/bin/python -m tests.render_sample --all-layouts --photo <foto.jpg>
 ```
 
-6. Faça commit no repositório da empresa.
+7. Faça commit no repositório da empresa.
 
 ## 3. Subir na plataforma da empresa
 

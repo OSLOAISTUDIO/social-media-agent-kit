@@ -102,6 +102,23 @@ class PostContent(BaseModel):
     caption_linkedin: str
     alt_text: str = Field(description="Texto alternativo da capa")
     photo_mood: str = Field(description="Descrição curta da atmosfera fotográfica nórdica desejada para capa e CTA")
+    photo_queries: list[str] = Field(description="2 ou 3 buscas EM INGLÊS para banco de fotos (2 a 5 palavras cada) que "
+                                                 "achem uma foto real para a capa: a cena humana ou o ambiente do "
+                                                 "assunto, sem clichê literal (nada de robô para IA, cifrão para dinheiro)")
+
+
+class LinkedInPage(BaseModel):
+    title: str = Field(description="Título da página, até ~60 caracteres")
+    text: str = Field(description="Texto da página, 1 a 3 frases, até ~260 caracteres")
+    big: str | None = Field(description="Número de destaque curto, só se houver dado com fonte ('3×', '−29%')")
+    source: str | None = Field(description="'Fonte: Veículo, ano.' quando a página tem número")
+
+
+class LinkedInPiece(BaseModel):
+    headline: str = Field(description="Título da peça, até ~70 caracteres, pode quebrar com \n")
+    subhead: str = Field(description="Frase de apoio, até ~140 caracteres")
+    pages: list[LinkedInPage] = Field(description="3 a 5 páginas no documento; na peça única, só 1 (o dado ou insight principal)")
+    closing: str = Field(description="Fechamento: convite à conversa com a marca, até ~80 caracteres")
 
 
 class Fixes(BaseModel):

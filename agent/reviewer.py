@@ -271,19 +271,30 @@ async def review_plan(topic: dict) -> dict | None:
     return out.model_dump() if out else None
 
 
-async def review_post(content: dict, topic: dict, images: list) -> PostCheck | None:
-    """Etapa 3. Lê o JSON do post e as peças do feed (imagens reduzidas)."""
+async def review_post(content: dict, topic: dict, images: list, linkedin: list | None = None) -> PostCheck | None:
+    """Etapa 3. Lê o JSON do post e as peças do feed (imagens reduzidas) e, se houver, a peça própria do LinkedIn."""
     if not active():
         return None
     text = POST.format(caption_rule=prompts.CAPTION_SOURCE_RULE,
                        topic=json.dumps(_public(topic), ensure_ascii=False, indent=1),
                        post=json.dumps(_public_post(content), ensure_ascii=False, indent=1))
     blocks: list = [{"type": "text", "text": text}]
-    for img in images[:10]:
+    li = linkedin or []
+    feed = images[:10 - min(len(li), 3)]
+    for img in feed:
         try:
             blocks.append(claude.image_block(img))
         except Exception as ex:
             log.warning("imagem para o revisor falhou (%s): %s", img, ex)
+    if li:
+        blocks.append({"type": "text", "text": "Peça própria do LinkedIn (formato diferente do carrossel, mesmo tema "
+                                               "e mesmos fatos). Confira também: "
+                                               + json.dumps(content.get("_linkedin") or {}, ensure_ascii=False)})
+        for img in li[:3]:
+            try:
+                blocks.append(claude.image_block(img))
+            except Exception as ex:
+                log.warning("imagem do LinkedIn para o revisor falhou (%s): %s", img, ex)
     return await _call(blocks, PostCheck)
 
 

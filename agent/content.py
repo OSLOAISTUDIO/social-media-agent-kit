@@ -7,9 +7,9 @@ import logging
 import re
 from pathlib import Path
 
-from . import db, illustration, llm, prompts, reviewer, video
+from . import db, illustration, layouts, llm, photos, prompts, reviewer, video
 from .config import brand, cfg
-from .models import Captions, EditorialReview, PostContent
+from .models import Captions, EditorialReview, LinkedInPiece, PostContent
 from .render import renderer
 
 log = logging.getLogger(__name__)
@@ -29,7 +29,7 @@ if LANG.get("brand_regex"):
     CHECKS.append((re.compile(LANG["brand_regex"]), LANG.get("brand_regex_msg", "grafia do nome da marca")))
 
 
-META = ("_review", "_reviewer", "_video")  # metadados que sobrevivem às reescritas e ao render
+META = ("_review", "_reviewer", "_video", "_layout", "_photo", "_layout_note")  # sobrevivem às reescritas e ao render
 
 
 def clean(content: dict) -> dict:
@@ -148,17 +148,26 @@ async def _render_checked(content: dict, pillar: str, photos, out_dir: Path) -> 
 
 
 async def _photos(content: dict, out_dir: Path):
-    if cfg.photo_source == "generate":
-        paths = []
-        for name in ("cover", "cta"):
-            p = out_dir / f"photo-{name}.png"
-            await llm.generate_image(
-                f"{brand['visual'].get('photo_mood', 'Fotografia editorial')}, sem texto, alta resolução. "
-                f"Atmosfera: {content['photo_mood']}. "
-                f"Variação para {'abertura' if name == 'cover' else 'encerramento'}.", p)
-            paths.append(p)
-        return tuple(paths)
-    return renderer.pick_photos(db.recent_photos())
+    """Fotos do layout da vez. Layout com foto sem foto boa: troca pelo próximo layout sem foto do rodízio."""
+    lay = layouts.of(content, "instagram")
+    pics, info = await photos.for_layout(content, lay, out_dir)
+    content.pop("_photo", None)
+    if info:
+        content["_photo"] = info
+    if lay["image"] == "photo" and not pics[0] and (alt := layouts.without_photo("instagram", lay["id"])):
+        content["_layout"] = {**(content.get("_layout") or {}), "instagram": alt}
+        content["_layout_note"] = (f"Nenhuma foto boa para o layout {lay['name']}: o post saiu no layout "
+                                   f"{layouts.get('instagram', alt)['name']}.")
+        return (await photos.for_layout(content, layouts.get("instagram", alt), out_dir))[0]  # sem foto ou ilustração
+    return pics
+
+
+def _carry(new: dict, old: dict, photos_kept: bool = True) -> dict:
+    """Layout (e o registro das fotos, se elas foram mantidas) passam para a nova versão do post."""
+    for k in ("_layout", "_layout_note") + (("_photo",) if photos_kept else ()):
+        if k in old:
+            new[k] = old[k]
+    return new
 
 
 async def create(topic_id: int) -> int:
@@ -170,12 +179,15 @@ async def create(topic_id: int) -> int:
     if plan_rv and plan_rv["verdict"] == "ajustar" and plan_rv["change_request"]:
         brief["orientacoes_obrigatorias_do_revisor"] = plan_rv["change_request"]
         plan_rv["applied"] = True
+    lay = layouts.assign()
+    brief["capa_deste_post"] = layouts.prompt_hint(layouts.get("instagram", lay.get("instagram")))
     topic_json = json.dumps(brief, ensure_ascii=False, indent=1)
     content = await _ask(prompts.CONTENT.format(topic=topic_json, design=prompts.design(), site=cfg.site_url))
     content = await _polish(content)
     content = await _editorial(content, brief)
     content = await _with_video(content, topic)
     content["_reviewer"] = {"plan": plan_rv} if plan_rv else {}
+    content["_layout"] = lay
     post_id = await _save(topic_id, topic["pillar"], content, version=1)
     return await _review_post(post_id, topic)
 
@@ -198,7 +210,8 @@ async def _review_post(post_id: int, topic: dict) -> int:
     para o humano sem nova rodada. Devolve o id do post que vai para aprovação."""
     p = db.post(post_id)
     c = p["content"]
-    rv = await reviewer.review_post(c, topic, c["_render"]["feed"])
+    rv = await reviewer.review_post(c, topic, c["_render"]["feed"],
+                                    linkedin=(c["_render"].get("linkedin") or {}).get("images"))
     if rv is None:
         return post_id
     info = c.get("_reviewer") or {}
@@ -211,7 +224,7 @@ async def _review_post(post_id: int, topic: dict) -> int:
     new = await _ask(prompts.REVISION.format(
         feedback=f"Pedido do Revisor (obrigatório): {rv.change_request}", topic=json.dumps(topic, ensure_ascii=False),
         current=json.dumps(clean(c), ensure_ascii=False)), keep=c)
-    new = await _polish(new)
+    new = _carry(await _polish(new), c)
     info["post"]["applied"] = True
     new["_reviewer"] = info
     if c.get("_review"):
@@ -223,12 +236,24 @@ async def _review_post(post_id: int, topic: dict) -> int:
 
 
 VIDEO_WORDS = re.compile(r"v[íi]deo|anima[çc]", re.I)
+LINKEDIN_WORDS = re.compile(r"linked\s?in", re.I)
+INSTAGRAM_WORDS = re.compile(r"instagram|carrossel|stor(y|ies)|capa|slide|legenda", re.I)
+
+
+def linkedin_only(feedback: str) -> bool:
+    """Pedido de ajuste só da peça do LinkedIn ("no LinkedIn, ..."), sem tocar no carrossel."""
+    return bool(layouts.enabled("linkedin") and LINKEDIN_WORDS.search(feedback)
+                and not INSTAGRAM_WORDS.search(feedback))
 
 
 async def revise(post_id: int, feedback: str) -> int:
     old = db.post(post_id)
     t = db.topic(old["topic_id"])
     db.update_post(post_id, status="changes", feedback=feedback)
+    if linkedin_only(feedback):  # só a peça do LinkedIn é refeita; carrossel, fotos e legendas ficam
+        c = {k: v for k, v in old["content"].items() if k not in ("_render", "_linkedin")}
+        return await _save(old["topic_id"], t["payload"]["pillar"], c, old["version"] + 1, photos=old["photos"],
+                           li_feedback=feedback)
     about_video = bool(VIDEO_WORDS.search(feedback))
     content = await _ask(prompts.REVISION.format(
         feedback=feedback, topic=json.dumps(t["payload"], ensure_ascii=False),
@@ -239,6 +264,7 @@ async def revise(post_id: int, feedback: str) -> int:
     if about_video:  # o humano falou do vídeo: o Agent Vídeo refaz (ou tira) com a orientação
         content = await _with_video(content, t["payload"], feedback)
     keep_photos = "foto" not in feedback.lower() and "imagem" not in feedback.lower()
+    content = _carry(content, old["content"], keep_photos)
     new_id = await _save(old["topic_id"], t["payload"]["pillar"], content, old["version"] + 1,
                          photos=old["photos"] if keep_photos else None)
     return await _review_post(new_id, t["payload"])
@@ -292,13 +318,16 @@ async def new_captions(post_id: int, direction: str | None = None) -> None:
 
 
 async def _save(topic_id: int, pillar: str, content: dict, version: int, photos: list[str] | None = None,
-                tag: str = "") -> int:
+                tag: str = "", li_feedback: str | None = None) -> int:
     out_dir = cfg.runs_dir / f"{topic_id:04d}-{content['slug']}" / f"v{version}{'-' + tag if tag else ''}"
     out_dir.mkdir(parents=True, exist_ok=True)
-    if photos and len(photos) == 2 and all(Path(p).exists() for p in photos):
+    if layouts.of(content, "instagram")["image"] == "none":
+        pics = (None, None)
+    elif photos and len(photos) == 2 and all(Path(p).exists() for p in photos):
         pics = (Path(photos[0]), Path(photos[1]))
     else:
         pics = await _photos(content, out_dir)
+    li_piece = None if li_feedback else content.get("_linkedin")
     meta = {k: content[k] for k in META if k in content}
     content, result = await _render_checked(content, pillar, pics, out_dir)
     # Slide animado: grava o MP4 a partir da peça renderizada (Instagram); o PNG é o pôster.
@@ -308,7 +337,87 @@ async def _save(topic_id: int, pillar: str, content: dict, version: int, photos:
                                  out_dir / "feed" / f"carrossel-{mi + 1:02d}.mp4",
                                  int(content["slides"][mi].get("motion_seconds") or cfg.video_seconds))
         result["video"] = {"index": mi, "mp4": str(mp4)} if mp4 else None
+    content.update(meta)
+    li = layouts.of(content, "linkedin")
+    if li:
+        if li["format"] != "text":
+            li_piece = li_piece or await write_linkedin(content, li, li_feedback)
+            content["_linkedin"] = li_piece
+            photo = pics[0]
+            if li["image"] == "photo" and not photo:
+                (photo, _), _ = await photos.for_layout(content, li, out_dir)
+            result["linkedin"] = await renderer.render_linkedin(li_piece, li, photo if li["image"] == "photo" else None,
+                                                                out_dir / "linkedin")
+        else:
+            result["linkedin"] = {"format": "text", "layout": li["id"], "images": [], "pdf": None}
     content["_render"] = result
     content["_pillar"] = pillar
-    content.update(meta)
     return db.add_post(topic_id, content, str(out_dir), [str(p) for p in pics if p], version)
+
+
+def _li_problems(piece: dict) -> list[str]:
+    texts = [("headline", piece["headline"]), ("subhead", piece["subhead"]), ("closing", piece["closing"])]
+    texts += [(f"página {i}", f"{pg['title']} {pg['text']}") for i, pg in enumerate(piece["pages"], 1)]
+    found = []
+    for where, text in texts:
+        found += [f"- {where}: {label}" for rx, label in CHECKS if rx.search(text)]
+        found += [f"- {where}: palavra a evitar '{w}'" for w in BANNED if w in text.lower()]
+    return found
+
+
+async def write_linkedin(content: dict, layout: dict, feedback: str | None = None) -> dict:
+    """Peça própria do LinkedIn a partir do post (mesmo tema e fatos, outra forma). Guarda de linguagem: 1 rodada."""
+    post = clean(content)
+    base = prompts.LINKEDIN.format(
+        format=prompts.LINKEDIN_FORMATS[layout["format"]],
+        post=json.dumps({"slides": post["slides"], "caption_linkedin": post["caption_linkedin"]}, ensure_ascii=False),
+        feedback=f"\n# Orientação do humano (obrigatória)\n{feedback}\n" if feedback else "")
+    piece = (await llm.structured(prompts.base_instructions(), base, LinkedInPiece)).model_dump()
+    if probs := _li_problems(piece):
+        piece = (await llm.structured(prompts.base_instructions(), base + "\n# Corrija também\n" + "\n".join(probs),
+                                      LinkedInPiece)).model_dump()
+    if layout["format"] == "single":
+        piece["pages"] = piece["pages"][:1]
+    return piece
+
+
+async def _new_version(post_id: int, change, tag: str) -> int:
+    """Nova versão do post com o mesmo texto (troca de layout ou de foto): só re-renderiza."""
+    old = db.post(post_id)
+    c = {k: v for k, v in old["content"].items() if k != "_render"}
+    keep = await change(c, Path(old["render_dir"]))
+    if keep is False:
+        return post_id
+    new_id = await _save(old["topic_id"], c.get("_pillar") or db.topic(old["topic_id"])["payload"]["pillar"], c,
+                         old["version"] + 1, photos=keep, tag=tag)
+    db.update_post(post_id, status="superseded")
+    return new_id
+
+
+async def switch_layout(post_id: int) -> int:
+    """Botão Trocar layout: próximo layout do rodízio do Instagram, sem reescrever o texto."""
+    async def change(c, _):
+        cur = layouts.of(c, "instagram")["id"]
+        nxt = layouts.following("instagram", cur)
+        if not nxt or nxt == cur:
+            return False
+        c["_layout"] = {**(c.get("_layout") or {}), "instagram": nxt}
+        c.pop("_layout_note", None)
+        c.pop("_photo", None)
+        return None  # o novo layout busca as fotos dele
+    return await _new_version(post_id, change, "layout")
+
+
+async def other_photo(post_id: int) -> int | None:
+    """Botão Outra foto: próxima candidata já coletada para a capa (sem nova busca). None = não há outra."""
+    old = db.post(post_id)
+    nxt = await photos.next_cover(old["content"], Path(old["render_dir"]))
+    if not nxt:
+        return None
+    path, info = nxt
+    cta = old["photos"][1] if len(old["photos"]) > 1 else str(path)
+
+    async def change(c, _):
+        c["_photo"] = info
+        return [str(path), cta]
+    return await _new_version(post_id, change, "foto")

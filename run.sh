@@ -14,6 +14,7 @@ if [[ "$1" == "setup" ]]; then
 fi
 if [[ "$1" == "test" ]]; then
   "$VENV/bin/python" -m tests.test_pipeline
+  "$VENV/bin/python" -m tests.test_layouts
   exec "$VENV/bin/python" -m tests.test_agents
 fi
 exec "$VENV/bin/python" -m agent.main

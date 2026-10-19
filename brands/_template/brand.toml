@@ -98,6 +98,36 @@ logo_dark = "logo/logo-dark.svg"
 # slide_counter = false
 photo_mood = "PENDENTE"
 
+[instagram]
+# 3 layouts em rodízio (a capa muda a cada post, para o feed não virar uma "paisagem" de capas iguais).
+# Ideal: os layouts DA EMPRESA, feitos no setup a partir das referências dela (ver layouts/README.md).
+# Até lá, os prontos do kit: foto-cheia (foto sangrada), tipografico (só texto, fundo escuro), split (foto e texto).
+rotation = ["foto-cheia", "tipografico", "split"]
+# Cada layout da marca (ou ajuste de um do kit) entra assim:
+# [[instagram.layouts]]
+# id = "foto-cheia"
+# name = "foto cheia"                  # nome que aparece no Telegram
+# image = "photo"                      # photo (foto real) | none (só tipografia) | illustration (gpt-image-2)
+# image_area = "full"                  # full (foto sangrada, busca vertical) | half (metade, busca horizontal)
+# photo_query_hint = "pessoas trabalhando, luz natural"   # como a marca quer as fotos deste layout
+# copy_hint = "título curto, até 40 caracteres"           # orientação de texto para esta capa
+
+[linkedin]
+# Peça própria do LinkedIn (não é o carrossel do Instagram). Prontos do kit: documento (PDF denso),
+# destaque (1 imagem com o insight principal) e texto (só a legenda). Vazio = LinkedIn recebe o carrossel.
+rotation = ["documento"]
+# [[linkedin.layouts]]
+# id = "destaque"
+# format = "single"                    # document | single | text
+# size = "1200x1500"
+# image = "photo"
+
+[photos]
+# search_then_library (padrão): busca no Pexels (PEXELS_API_KEY) e, sem foto boa, usa assets/photos.
+# search: só a busca · library: só assets/photos. Sem PEXELS_API_KEY vale a biblioteca.
+source = "search_then_library"
+avoid = ["aperto de mão", "pessoas sorrindo para a câmera"]   # o que a escolha de foto evita
+
 [illustration]
 reference = "style/illustration-reference.png"   # opcional; se não existir, gera só pelo texto
 style = '''PENDENTE (ver o exemplo em brands/exemplo)'''

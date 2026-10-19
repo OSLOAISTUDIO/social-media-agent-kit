@@ -29,7 +29,7 @@ from telegram.constants import ParseMode
 from telegram.error import NetworkError, RetryAfter, TimedOut
 from telegram.ext import Application, CallbackQueryHandler, CommandHandler, ContextTypes, MessageHandler, filters
 
-from . import claude, content, costs, db, llm, prompts, publisher, research, reviewer, video, watchdog, xarm
+from . import claude, content, costs, db, layouts, llm, photos, prompts, publisher, research, reviewer, video, watchdog, xarm
 from .config import BRAND_NAME, brand, cfg
 from .models import Intent, ScheduleParse
 
@@ -173,11 +173,28 @@ def topic_kb(topic_id: int) -> Kb:
                 Btn("🧭 Direcionar", callback_data=f"dr:{topic_id}")]])
 
 
-def post_kb(post_id: int) -> Kb:
-    return Kb([[Btn("✅ Aprovar post", callback_data=f"ok:{post_id}"),
-                Btn("✏️ Pedir ajustes", callback_data=f"adj:{post_id}")],
-               [Btn("📝 Outra legenda", callback_data=f"cp:{post_id}"),
-                Btn("🧭 Direcionar legenda", callback_data=f"cd:{post_id}")]])
+def post_kb(post_id: int, c: dict | None = None) -> Kb:
+    rows = [[Btn("✅ Aprovar post", callback_data=f"ok:{post_id}"),
+             Btn("✏️ Pedir ajustes", callback_data=f"adj:{post_id}")],
+            [Btn("📝 Outra legenda", callback_data=f"cp:{post_id}"),
+             Btn("🧭 Direcionar legenda", callback_data=f"cd:{post_id}")]]
+    # Trocar layout e Outra foto só re-renderizam: nenhum custo de texto
+    extra = []
+    if len(layouts.rotation("instagram")) > 1:
+        extra.append(Btn("🔁 Trocar layout", callback_data=f"lay:{post_id}"))
+    if c and (c.get("_photo") or {}).get("pool"):
+        extra.append(Btn("🖼 Outra foto", callback_data=f"ph:{post_id}"))
+    return Kb(rows + ([extra] if extra else []))
+
+
+def layout_line(c: dict) -> str:
+    """'Layout B (tipográfico) · próximo: C' para a prévia."""
+    lay = layouts.of(c, "instagram")
+    rot = layouts.rotation("instagram")
+    if len(rot) < 2:
+        return ""
+    nxt = layouts.get("instagram", layouts.following("instagram", lay["id"]))
+    return f"Layout {e(lay['name'])} · próximo: {e(nxt['name'])}"
 
 
 def when_kb(post_id: int) -> Kb:
@@ -300,12 +317,20 @@ async def send_preview(ctx, chat_id: int, post_id: int):
             log.warning("prévia: %s falhou (%s)", label, ex)
             failed.append(label)
 
-    await part("cabeçalho", lambda: say(ctx, chat_id, f"<b>Post pronto para aprovação · versão {p['version']}</b>\n{e(t['title'])}"))
+    lay = layout_line(c)
+    await part("cabeçalho", lambda: say(ctx, chat_id, f"<b>Post pronto para aprovação · versão {p['version']}</b>\n"
+                                                      f"{e(t['title'])}" + (f"\n{lay}" if lay else "")))
     for group, name in ((feed, "Carrossel"), (story, "Stories")):
         for k in range(0, len(group), 10):
             media = [InputMediaPhoto(publisher.to_jpeg(Path(f)).read_bytes(), caption=name if j == 0 and k == 0 else None)
                      for j, f in enumerate(group[k:k + 10])]
             await part(name, lambda media=media: retry(lambda: ctx.bot.send_media_group(chat_id, media), attempts=2))
+    li = c["_render"].get("linkedin")
+    if li and li["images"] and "linkedin" in cfg.networks:
+        name = f"LinkedIn · {layouts.get('linkedin', li['layout'])['name']}"
+        media = [InputMediaPhoto(publisher.to_jpeg(Path(f)).read_bytes(), caption=name if j == 0 else None)
+                 for j, f in enumerate(li["images"][:10])]
+        await part("LinkedIn", lambda: retry(lambda: ctx.bot.send_media_group(chat_id, media), attempts=2))
     vid = c["_render"].get("video")
     if vid and Path(vid["mp4"]).exists():
         cap = f"Slide {vid['index'] + 1} animado: vai como vídeo no carrossel do Instagram (LinkedIn e stories usam a imagem)."
@@ -360,6 +385,13 @@ async def send_approval(ctx, chat_id: int, post_id: int, failed: list[str] | Non
         note += f"\nAgent Vídeo: slide animado ({e(v.get('reason', ''))})."
     elif v and not v.get("needed", True):
         note += f"\nAgent Vídeo: sem vídeo neste post ({e(v.get('reason', ''))})."
+    if c.get("_layout_note"):
+        note += f"\n⚠️ {e(c['_layout_note'])}"
+    if photos.credit_line(c.get("_photo")):
+        note += f"\nFotos: {e(photos.credit_line(c['_photo']))}"
+    li = c["_render"].get("linkedin")
+    if li and li["format"] == "text" and "linkedin" in cfg.networks:
+        note += "\nLinkedIn: só texto (a legenda abaixo, sem arte)."
     if claude.notice():  # Anthropic sem crédito ou fora: o post seguiu sem Revisor e sem vídeo
         note += "\n" + e(claude.notice())
     note += "\n" + cost_lines(post_cost(p))
@@ -368,7 +400,7 @@ async def send_approval(ctx, chat_id: int, post_id: int, failed: list[str] | Non
     if srcs:
         note += "\n\n<b>Fontes deste post</b>\n" + "\n".join(srcs)
     nets = " e ".join(n.capitalize() if n != "linkedin" else "LinkedIn" for n in cfg.networks)
-    await say(ctx, chat_id, f"Aprova este post para {nets}?{note}", post_kb(post_id))
+    await say(ctx, chat_id, f"Aprova este post para {nets}?{note}", post_kb(post_id, c))
 
 
 def post_sources(topic: dict, content: dict) -> list[str]:
@@ -436,6 +468,23 @@ async def revise_post(ctx, chat_id: int, post_id: int, feedback: str):
     meter = costs.Meter()
     costs.current.set(meter)
     new_id = await content.revise(post_id, feedback)
+    db.add_cost("post", new_id, meter.as_dict())
+    await send_preview(ctx, chat_id, new_id)
+
+
+async def rerender(ctx, chat_id: int, post_id: int, what: str):
+    """Trocar layout / Outra foto: nova versão com o mesmo texto."""
+    meter = costs.Meter()
+    costs.current.set(meter)
+    if what == "layout":
+        new_id = await content.switch_layout(post_id)
+    else:
+        new_id = await content.other_photo(post_id)
+    if new_id is None or new_id == post_id:
+        msg = ("Não há outra foto entre as candidatas. Para uma busca nova, use Pedir ajustes e diga como quer a foto."
+               if what == "foto" else "O rodízio tem um layout só.")
+        await say(ctx, chat_id, msg, post_kb(post_id, db.post(post_id)["content"]))
+        return
     db.add_cost("post", new_id, meter.as_dict())
     await send_preview(ctx, chat_id, new_id)
 
@@ -854,6 +903,14 @@ async def cmd_status(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     if xarm.mode() != "off":
         lines.append(f"Frente X: {e(xarm.MODES[xarm.mode()])} · {len(db.week_tweets(xarm.week_key()))} de "
                      f"{xs['per_week']} tweets na semana")
+    for net in ("instagram", "linkedin"):
+        rot = layouts.rotation(net)
+        if len(rot) > 1 and (net == "instagram" or "linkedin" in cfg.networks):
+            nxt = layouts.assign().get(net)
+            names = " → ".join(layouts.get(net, x)["name"] for x in rot)
+            lines.append(f"Layouts {'Instagram' if net == 'instagram' else 'LinkedIn'}: {e(names)} · próximo: "
+                         f"{e(layouts.get(net, nxt)['name'])}")
+    lines.append(f"Fotos: {e(photos.source())}")
     if w["direction"]:
         lines.append(f"Direcionamento: {e(w['direction'])}")
     lines += [f"• {e(t['title'])} ({t['status']})" for t in ts if t["status"] != "backlog"]
@@ -918,7 +975,9 @@ async def on_button(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
 
     elif kind == "adj":
         db.set_awaiting(chat_id, "revision", int(args[0]))
-        await ask(ctx, chat_id, "O que ajusto? Pode falar de texto, slides específicos, dados, legenda ou foto.",
+        tip = (" Para mexer só na peça do LinkedIn, comece com \"no LinkedIn\"."
+               if layouts.enabled("linkedin") and "linkedin" in cfg.networks else "")
+        await ask(ctx, chat_id, "O que ajusto? Pode falar de texto, slides específicos, dados, legenda ou foto." + tip,
                   "Ajustes no post")
 
     elif kind == "ok":
@@ -929,6 +988,14 @@ async def on_button(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
 
     elif kind == "cp":
         background(ctx, chat_id, regen_captions(ctx, chat_id, int(args[0])), "escrever outra legenda")
+
+    elif kind == "lay":
+        await say(ctx, chat_id, "Trocando o layout (mesmo texto).")
+        background(ctx, chat_id, rerender(ctx, chat_id, int(args[0]), "layout"), "trocar o layout")
+
+    elif kind == "ph":
+        await say(ctx, chat_id, "Trocando a foto da capa (mesmo texto).")
+        background(ctx, chat_id, rerender(ctx, chat_id, int(args[0]), "foto"), "trocar a foto")
 
     elif kind == "cd":
         db.set_awaiting(chat_id, "caption", int(args[0]))

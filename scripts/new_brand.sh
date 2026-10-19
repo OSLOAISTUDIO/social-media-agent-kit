@@ -57,5 +57,8 @@ ap.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="u
 PY
 
 echo "Pacote criado em brands/$SLUG com o tema-macro: $TEMA"
+echo "Layouts: o rodízio começa com os 3 prontos do kit (foto-cheia, tipografico, split) e o LinkedIn com"
+echo "  o documento próprio. Peça à empresa 3 referências de capa do Instagram e 1 a 3 do LinkedIn e"
+echo "  converta em templates (guia em brands/$SLUG/layouts/README.md)."
 echo "Próximo passo: preencher o resto do brand.toml e knowledge/marca.md e rodar"
 echo "  python -m scripts.check_brand $SLUG"

@@ -254,5 +254,10 @@
       "visual_labels": null
     }
   ],
-  "_nota": "Exemplo de ESTRUTURA (layouts, campos, tamanhos de texto) usado pelos testes. Não é direção de conteúdo."
+  "_nota": "Exemplo de ESTRUTURA (layouts, campos, tamanhos de texto) usado pelos testes. Não é direção de conteúdo.",
+  "photo_queries": [
+    "team meeting modern office",
+    "data center hallway",
+    "people working laptops natural light"
+  ]
 }

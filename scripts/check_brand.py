@@ -9,6 +9,9 @@ import tomllib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent / "brands"
+KIT_LAYOUTS = Path(__file__).resolve().parent.parent / "agent" / "render" / "layouts"
+TEMPLATE = {"instagram": "cover.html.j2", "linkedin": "piece.html.j2"}
+IMAGES = {"photo", "none", "illustration"}
 HEX = re.compile(r"^#[0-9A-Fa-f]{6}$")
 REQUIRED = {
     "identity": ["name", "category", "city", "site", "instagram", "kicker", "footer_tagline", "cta_button", "editorial_standard"],
@@ -62,6 +65,10 @@ def check(slug: str) -> tuple[list[str], list[str]]:
     if ref and not (assets / ref).exists():
         warnings.append(f"sem imagem de referência de ilustração (assets/{ref}): gera só pelo texto de estilo")
 
+    e, w = check_layouts(d, b)
+    errors += e
+    warnings += w
+
     kroot = d / b.get("knowledge", {}).get("root", "knowledge")
     for f in b.get("knowledge", {}).get("core", []):
         if not (kroot / f).exists():
@@ -81,6 +88,38 @@ def check(slug: str) -> tuple[list[str], list[str]]:
         errors.append("tema-macro não definido: crie a marca com ./scripts/new_brand.sh (ele pergunta o tema)")
     pend = [l.strip() for l in text.splitlines() if "PENDENTE" in l and not l.strip().startswith("#")]
     warnings += [f"pendente no brand.toml: {l}" for l in pend]
+    return errors, warnings
+
+
+def check_layouts(d: Path, b: dict) -> tuple[list[str], list[str]]:
+    """[instagram] e [linkedin]: cada layout do rodízio precisa de template (da marca ou do kit)."""
+    errors, warnings = [], []
+    if not b.get("instagram", {}).get("rotation"):
+        warnings.append("[instagram] sem rodízio: todas as capas saem iguais (recomendado: 3 layouts, ver ONBOARDING)")
+    for net in ("instagram", "linkedin"):
+        sec = b.get(net, {})
+        declared = {lay.get("id"): lay for lay in sec.get("layouts", [])}
+        for lay in declared.values():
+            if lay.get("image", "none") not in IMAGES:
+                errors.append(f"[{net}] layout {lay.get('id')}: image deve ser photo, none ou illustration")
+            if lay.get("image_area", "full") not in ("full", "half"):
+                errors.append(f"[{net}] layout {lay.get('id')}: image_area deve ser full ou half")
+            if net == "linkedin" and lay.get("format", "document") not in ("document", "single", "text"):
+                errors.append(f"[linkedin] layout {lay.get('id')}: format deve ser document, single ou text")
+        rot = sec.get("rotation", [])
+        if net == "instagram" and len(rot) == 1:
+            warnings.append("[instagram] rodízio com 1 layout só: capas iguais no feed (recomendado: 3)")
+        for lid in rot:
+            fmt = declared.get(lid, {}).get("format")
+            if net == "linkedin" and (fmt == "text" or (lid == "texto" and not fmt)):
+                continue
+            own = d / "layouts" / net / lid
+            if (own / TEMPLATE[net]).exists():
+                if not (own / "ref").exists():
+                    warnings.append(f"layouts/{net}/{lid}: sem a pasta ref/ com as referências que a empresa enviou")
+            elif not (KIT_LAYOUTS / net / lid / TEMPLATE[net]).exists():
+                errors.append(f"[{net}] layout '{lid}' sem template: crie layouts/{net}/{lid}/{TEMPLATE[net]} "
+                              f"ou use um pronto do kit ({', '.join(sorted(x.name for x in (KIT_LAYOUTS / net).iterdir() if x.is_dir()))})")
     return errors, warnings
 
 

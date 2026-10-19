@@ -244,13 +244,15 @@ async def publish_buffer(c: dict, feed_urls: list[str], story_urls: list[str], p
                     {"instagram": {"type": "story", "shouldShareToFeed": False}})})
 
         if "linkedin" in cfg.networks:
-            images = [{"image": {"url": u}} for u in (li_urls or feed_urls)]
+            # Peça própria do LinkedIn (li_urls; [] = só texto) ou, sem ela, as imagens do carrossel
+            li = li_urls if li_urls is not None else feed_urls
+            images = [{"image": {"url": u}} for u in li]
             if pdf_url:
-                title = c["slides"][0]["title"].replace("\n", " ")
+                title = ((c.get("_linkedin") or {}).get("headline") or c["slides"][0]["title"]).replace("\n", " ")
                 try:
                     out.append({"label": "LinkedIn", **await _buffer_post(
                         bf, ch["linkedin"], c["caption_linkedin"],
-                        [{"document": {"url": pdf_url, "thumbnailUrl": feed_urls[0], "title": title}}], due)})
+                        [{"document": {"url": pdf_url, "thumbnailUrl": (li or feed_urls)[0], "title": title}}], due)})
                 except RuntimeError as e:  # documento recusado: cai para imagens
                     log.warning("LinkedIn em PDF falhou (%s); publicando como imagens", e)
                     out.append({"label": "LinkedIn", **await _buffer_post(bf, ch["linkedin"], c["caption_linkedin"], images, due)})
@@ -336,7 +338,8 @@ async def _mc_schedule(client: httpx.AsyncClient, *, network: str, text: str, me
     return r.json() if r.text else {}
 
 
-async def publish_metricool(c: dict, feed_urls: list[str], story_urls: list[str], when: datetime) -> list[dict]:
+async def publish_metricool(c: dict, feed_urls: list[str], story_urls: list[str], when: datetime,
+                            li_urls: list[str] | None = None) -> list[dict]:
     out = []
     async with httpx.AsyncClient(timeout=120, headers={"X-Mc-Auth": cfg.metricool_token}) as mc:
         feed = [await _mc_normalize(mc, u) for u in feed_urls]
@@ -346,7 +349,8 @@ async def publish_metricool(c: dict, feed_urls: list[str], story_urls: list[str]
                 out.append(await _mc_schedule(mc, network="instagram", text="", media=[await _mc_normalize(mc, u)],
                                               when=when + timedelta(minutes=i), ig_type="STORY"))
         if "linkedin" in cfg.networks:
-            out.append(await _mc_schedule(mc, network="linkedin", text=c["caption_linkedin"], media=feed, when=when))
+            media = feed if li_urls is None else [await _mc_normalize(mc, u) for u in li_urls]
+            out.append(await _mc_schedule(mc, network="linkedin", text=c["caption_linkedin"], media=media, when=when))
     return out
 
 
@@ -369,15 +373,23 @@ async def publish(post_id: int, when: datetime, now: bool = False) -> dict:
         feed_urls = [await upload(st, j, f"{prefix}/feed/{j.name}") for j in map(to_jpeg, feed)]
         story_urls = [await upload(st, j, f"{prefix}/storie/{j.name}") for j in map(to_jpeg, story)]
         pdf_url = None
-        if cfg.publisher == "buffer" and cfg.linkedin_format == "document" and "linkedin" in cfg.networks:
-            vector = c["_render"].get("pdf")
-            pdf = Path(vector) if vector and Path(vector).exists() else \
-                await make_pdf(feed, Path(p["render_dir"]) / f"{c['slug']}.pdf")
-            pdf_url = await upload(st, pdf, f"{prefix}/{pdf.name}")
-        # Se o LinkedIn recusar o PDF, as imagens vão na resolução máxima (2160 px)
         li_urls = None
-        if cfg.publisher == "buffer" and "linkedin" in cfg.networks:
-            li_urls = [await upload(st, j, f"{prefix}/linkedin/{j.name}") for j in (to_jpeg(f, None) for f in feed)]
+        li_render = c["_render"].get("linkedin")
+        if li_render and "linkedin" in cfg.networks:
+            # Peça própria do LinkedIn ([linkedin] no brand.toml): documento, imagem única ou só texto
+            li_urls = [await upload(st, j, f"{prefix}/linkedin/{j.name}")
+                       for j in (to_jpeg(Path(f), None) for f in li_render["images"])]
+            if cfg.publisher == "buffer" and li_render.get("pdf") and Path(li_render["pdf"]).exists():
+                pdf_url = await upload(st, Path(li_render["pdf"]), f"{prefix}/linkedin/linkedin.pdf")
+        else:
+            if cfg.publisher == "buffer" and cfg.linkedin_format == "document" and "linkedin" in cfg.networks:
+                vector = c["_render"].get("pdf")
+                pdf = Path(vector) if vector and Path(vector).exists() else \
+                    await make_pdf(feed, Path(p["render_dir"]) / f"{c['slug']}.pdf")
+                pdf_url = await upload(st, pdf, f"{prefix}/{pdf.name}")
+            # Se o LinkedIn recusar o PDF, as imagens vão na resolução máxima (2160 px)
+            if cfg.publisher == "buffer" and "linkedin" in cfg.networks:
+                li_urls = [await upload(st, j, f"{prefix}/linkedin/{j.name}") for j in (to_jpeg(f, None) for f in feed)]
         # Slide animado do Agent Vídeo: MP4 no lugar da imagem estática do carrossel do Instagram
         video = None
         rv = c["_render"].get("video")
@@ -386,7 +398,7 @@ async def publish(post_id: int, when: datetime, now: bool = False) -> dict:
             video = {"index": rv["index"], "url": await upload(st, mp4, f"{prefix}/feed/{mp4.name}")}
 
     if cfg.publisher == "metricool":
-        posts = await publish_metricool(c, feed_urls, story_urls, when)
+        posts = await publish_metricool(c, feed_urls, story_urls, when, li_urls=li_urls)
     else:
         posts = await publish_buffer(c, feed_urls, story_urls, pdf_url, when, now=now, li_urls=li_urls, video=video)
 
@@ -476,10 +488,10 @@ def archive(post_id: int) -> Path:
     c = p["content"]
     dest = cfg.archive_dir / f"{datetime.now():%Y-%m-%d}-{c['slug']}"
     src = Path(p["render_dir"])
-    for sub in ("feed", "storie"):
+    for sub in ("feed", "storie", "linkedin"):
         if (src / sub).exists():
             shutil.copytree(src / sub, dest / sub, dirs_exist_ok=True,
-                            ignore=shutil.ignore_patterns("*-frames"))
+                            ignore=shutil.ignore_patterns("*-frames", "photo-candidates"))
     for f in ("pecas.html", "stories.html", "carrossel.pdf", f"{c['slug']}.pdf"):
         if (src / f).exists():
             shutil.copy2(src / f, dest / f)

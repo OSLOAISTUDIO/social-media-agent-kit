@@ -9,10 +9,13 @@ from markupsafe import Markup, escape
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 from playwright.async_api import async_playwright
 
+from .. import layouts
 from ..config import BRAND_NAME, brand, cfg
 
 TEMPLATES = Path(__file__).parent / "templates"
-env = Environment(loader=FileSystemLoader(TEMPLATES), autoescape=select_autoescape(["html", "j2"]))
+# Layouts: os da marca (brands/<slug>/layouts) têm prioridade sobre os prontos do kit com o mesmo id.
+LAYOUT_DIRS = [cfg.brand_dir / "layouts", Path(__file__).parent / "layouts"]
+env = Environment(loader=FileSystemLoader([TEMPLATES, *LAYOUT_DIRS]), autoescape=select_autoescape(["html", "j2"]))
 # Quebra de linha intencional nos títulos ("\n" vira <br>), sem abrir mão do escape.
 env.filters["br"] = lambda t: Markup("<br>").join(escape(x) for x in str(t or "").split("\n"))
 
@@ -50,9 +53,20 @@ def pick_photos(avoid: list[str]) -> tuple[Path | None, Path | None]:
     return cover, cta
 
 
+def layout_css(network: str, layout_id: str) -> str:
+    for d in LAYOUT_DIRS:
+        f = d / network / layout_id / "style.css"
+        if f.exists():
+            return f.read_text(encoding="utf-8")
+    return ""
+
+
 def build_html(content: dict, pillar: str, photos: tuple[Path, Path], story: bool) -> str:
     today = date.today()
+    lay = layouts.of(content, "instagram")
     return env.get_template("post.html.j2").render(
+        cover_template=f"instagram/{lay['id']}/cover.html.j2",
+        layout_css=Markup(layout_css("instagram", lay["id"])),
         slides=content["slides"],
         slug=content["slug"],
         images={k: Path(v).as_uri() for k, v in (content.get("_images") or {}).items()},
@@ -118,5 +132,41 @@ async def render(content: dict, pillar: str, photos: tuple[Path, Path], out_dir:
                 await page.pdf(path=str(pdf), width="1080px", height="1350px", print_background=True,
                                prefer_css_page_size=True)
                 result["pdf"] = str(pdf)
+        await browser.close()
+    return result
+
+
+async def render_linkedin(piece: dict, layout: dict, photo: Path | None, out_dir: Path) -> dict:
+    """Peça própria do LinkedIn (layouts/linkedin/<id>/piece.html.j2): PNGs em 2× e, no formato
+    document, o PDF vetorial. Devolve {'format', 'images', 'pdf', 'overflow'}."""
+    out_dir.mkdir(parents=True, exist_ok=True)
+    w, h = (int(x) for x in layout["size"].lower().split("x"))
+    today = date.today()
+    html = env.get_template(f"linkedin/{layout['id']}/piece.html.j2").render(
+        piece=piece, layout=layout, W=w, H=h, photo=photo.as_uri() if photo else "",
+        assets=cfg.assets_dir.as_uri(), v=VISUAL, ink_rgb=_rgb(VISUAL["ink"]), paper_rgb=_rgb(VISUAL["paper"]),
+        brand_name=BRAND_NAME, site_url=cfg.site_url, handle=cfg.instagram_handle,
+        kicker=f"{IDENTITY.get('kicker', 'Insights')} · {MESES[today.month - 1]} {today.year}")
+    html_path = out_dir / "linkedin.html"
+    html_path.write_text(html, encoding="utf-8")
+    result: dict = {"format": layout["format"], "layout": layout["id"], "images": [], "pdf": None}
+    async with async_playwright() as p:
+        browser = await p.chromium.launch()
+        page = await browser.new_page(viewport={"width": w + 200, "height": h + 200}, device_scale_factor=SCALE)
+        await page.goto(html_path.as_uri())
+        await page.wait_for_function("window.__ready === true", timeout=20000)
+        await page.wait_for_timeout(300)
+        result["overflow"] = await page.evaluate("window.__overflow")
+        ids = await page.eval_on_selector_all(".art", "els => els.map(e => e.id)")
+        for i, sid in enumerate(ids, 1):
+            path = out_dir / f"linkedin-{i:02d}.png"
+            await page.locator(f"#{sid}").screenshot(path=str(path))
+            result["images"].append(str(path))
+        if layout["format"] == "document":
+            await page.add_style_tag(content=PRINT_CSS.replace("1080px 1350px", f"{w}px {h}px"))
+            pdf = out_dir / "linkedin.pdf"
+            await page.pdf(path=str(pdf), width=f"{w}px", height=f"{h}px", print_background=True,
+                           prefer_css_page_size=True)
+            result["pdf"] = str(pdf)
         await browser.close()
     return result

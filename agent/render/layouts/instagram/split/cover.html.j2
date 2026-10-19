@@ -1,0 +1,22 @@
+{# Foto na metade de cima, texto no fundo da marca embaixo. Sem foto, a metade de cima fica na cor de superfície. #}
+{% set ph = 860 if story else 700 %}
+<section class="art" id="slide-{{ '%02d' % (i + 1) }}" data-layout="cover" data-cover="split">
+  <div style="position: absolute; left: 0; right: 0; top: 0; height: {{ ph }}px; background: var(--surface); overflow: hidden;">
+    {% if photo_cover %}<img class="photo" src="{{ photo_cover }}" alt="">{% endif %}
+  </div>
+  <div class="pad" style="padding-top: {{ ph + 56 }}px;">
+    <div style="position: absolute; left: var(--m); right: var(--m); top: {{ 250 if story else 96 }}px;" class="top">
+      <img class="logo" src="{{ assets }}/{{ v.logo_light if photo_cover else v.logo_dark }}" alt="{{ brand_name }}">
+      <span class="micro" style="color: {{ 'var(--serene)' if photo_cover else 'var(--ink-3)' }};">{{ kicker }}</span>
+    </div>
+    <div>
+      {% if s.eyebrow %}<p class="eyebrow">{% if s.tag %}{{ s.tag }} · {% endif %}{{ s.eyebrow }}</p>{% elif s.tag %}<p class="eyebrow">{{ s.tag }}</p>{% endif %}
+      <h1 style="margin-top: 20px; font-size: 64px; line-height: 1.06;">{{ s.title|br }}</h1>
+      {% if s.lead %}<div class="grid" style="margin-top: 24px;"><p class="lead c1-5" style="font-size: 22px;">{{ s.lead }}</p></div>{% endif %}
+    </div>
+    <div class="foot">
+      <span class="micro">{{ site_url }}</span>
+      <span class="micro" style="color: var(--ink);">{{ 'Toque para continuar →' if story else 'Arraste →' }}</span>
+    </div>
+  </div>
+</section>

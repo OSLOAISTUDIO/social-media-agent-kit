@@ -56,6 +56,11 @@ if [[ -x "$VENV/bin/pip" ]]; then
   else
     TESTS_OK=0; echo "  ✗ testes dos agentes falharam: rode ./run.sh test para ver o detalhe"
   fi
+  if "$VENV/bin/python" -m tests.test_layouts >/dev/null 2>&1; then
+    echo "  ✓ testes de layouts, fotos e LinkedIn ok"
+  else
+    TESTS_OK=0; echo "  ✗ testes de layouts falharam: rode ./run.sh test para ver o detalhe"
+  fi
   "$VENV/bin/python" -m tests.test_pipeline >/dev/null 2>&1 && echo "  ✓ teste do pipeline ok" || \
     echo "  ! teste do pipeline falhou (pode ser teste antigo, específico da marca): confira com ./run.sh test"
 fi

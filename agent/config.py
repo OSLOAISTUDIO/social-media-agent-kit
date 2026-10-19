@@ -48,6 +48,8 @@ class Config:
     content_reasoning_effort: str = _env("OPENAI_CONTENT_REASONING_EFFORT", "high")
     image_model: str = _env("OPENAI_IMAGE_MODEL", "gpt-image-2")
     photo_source: str = _env("PHOTO_SOURCE", "library")  # library | generate
+    # Busca de fotos grátis em alta resolução (Pexels) para os layouts com foto; sem a chave, só a biblioteca
+    pexels_api_key: str = _env("PEXELS_API_KEY")
     # ChatGPT Images 2: usado no slide de ilustração/diagrama de todo post
     illustration_model: str = _env("OPENAI_ILLUSTRATION_MODEL", "gpt-image-2")
     illustration_quality: str = _env("OPENAI_ILLUSTRATION_QUALITY", "high")

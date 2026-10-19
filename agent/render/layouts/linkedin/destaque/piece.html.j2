@@ -1,0 +1,17 @@
+{# Uma imagem só: foto sangrada (ou fundo escuro sem foto) com o insight principal. O argumento vai na legenda. #}
+{% extends "linkedin/base.html.j2" %}
+{% block pieces %}
+{% set pg = piece.pages[0] if piece.pages else none %}
+<section class="art" id="li-01" style="background: var(--ink);">
+  {% if photo %}<img class="photo" src="{{ photo }}" alt=""><div class="veil"></div>{% endif %}
+  <div class="pad dark">
+    <div class="top"><img class="logo" src="{{ assets }}/{{ v.logo_light }}" alt="{{ brand_name }}"><span class="micro">{{ kicker }}</span></div>
+    <div style="margin-top: auto;">
+      {% if pg and pg.big %}<p class="big" style="color: var(--paper);">{{ pg.big }}</p>{% endif %}
+      <h1 style="margin-top: 32px;">{{ piece.headline|br }}</h1>
+      {% if piece.subhead %}<p class="text" style="margin-top: 28px;">{{ piece.subhead }}</p>{% endif %}
+    </div>
+    <div class="foot" style="margin-top: 56px;"><span class="src">{{ pg.source if pg and pg.big and pg.source else '' }}</span><span class="micro">{{ site_url }}</span></div>
+  </div>
+</section>
+{% endblock %}

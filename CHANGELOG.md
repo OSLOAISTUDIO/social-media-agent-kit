@@ -2,6 +2,31 @@
 
 Para atualizar uma instalação existente: [UPDATE.md](UPDATE.md) (em resumo, `./scripts/update.sh`).
 
+## 1.2.0 · 2026-10-15
+
+**Layouts em rodízio, LinkedIn com peça própria e fotos da web.** Spec: `docs/spec-1.2-layouts-e-imagens.md`.
+
+- **Instagram com 3 layouts em rodízio** (`[instagram] rotation`): cada post usa o layout seguinte, para o
+  feed não ficar com capas iguais. Os layouts da empresa são feitos no setup a partir das referências dela
+  (`brands/<slug>/layouts/`, guia em `brands/_template/layouts/README.md`); o kit traz 3 prontos
+  (`foto-cheia`, `tipografico`, `split`). Quem escreve o post sabe qual capa vem.
+- **LinkedIn com peça própria** (`[linkedin] rotation`): documento PDF mais denso, imagem única com o
+  insight principal ou só texto, escritos a partir do mesmo tema e dos mesmos fatos. O Revisor confere
+  também essa peça. "Pedir ajustes" que começa com "no LinkedIn" refaz só ela.
+- **Fotos grátis em alta resolução** (`PEXELS_API_KEY`, `[photos]`): busca no Pexels a partir de buscas
+  que o próprio post sugere, filtra resolução e repetição, e o Claude Sonnet escolhe por visão (custo
+  "Fotos" na prévia, cerca de US$ 0,01 a 0,03). Sem foto boa: biblioteca da marca e, por último, o
+  próximo layout sem foto, com aviso. Créditos dos fotógrafos na prévia.
+- Telegram: **[Trocar layout]** e **[Outra foto]** na prévia (só re-renderizam, sem custo de texto), a
+  peça do LinkedIn na prévia, e o rodízio no `/status`.
+- `check_brand` confere os layouts; `check_setup` testa a chave do Pexels; `render_sample --all-layouts`
+  gera uma amostra por layout; teste novo `tests.test_layouts`.
+
+Depois de atualizar: nada é obrigatório. Marca sem `[instagram]`/`[linkedin]` continua igual (uma capa
+só e o carrossel em PDF no LinkedIn). Para ligar: copie os blocos `[instagram]`, `[linkedin]` e
+`[photos]` de `brands/_template/brand.toml` para o seu `brand.toml` e, se quiser as fotos da web,
+`./scripts/set_secrets.sh agent PEXELS_API_KEY` (chave grátis em pexels.com/api).
+
 ## 1.1.3 · 2026-10-11
 
 - Documentação: cada empresa sobe o agente na **própria** plataforma de backend (Railway, Render, Fly.io,

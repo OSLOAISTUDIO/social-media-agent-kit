@@ -41,6 +41,14 @@ async def main():
         r = await c.get("https://api.apify.com/v2/users/me", headers={"Authorization": f"Bearer {cfg.apify_token}"})
         ok("Apify", r.status_code == 200, r.json().get("data", {}).get("plan", {}).get("id", "") if r.status_code == 200 else str(r.status_code))
 
+        # Pexels (opcional): fotos grátis em alta resolução para os layouts com foto
+        if cfg.pexels_api_key:
+            r = await c.get("https://api.pexels.com/v1/search", params={"query": "office", "per_page": 1},
+                            headers={"Authorization": cfg.pexels_api_key})
+            ok("Pexels (fotos)", r.status_code == 200, "busca ok" if r.status_code == 200 else str(r.status_code))
+        else:
+            ok("Pexels (fotos)", True, "sem PEXELS_API_KEY: capas usam só assets/photos (opcional)")
+
         # Supabase: cria o bucket público se não existir (--fix), sobe um arquivo de teste, lê e apaga
         sb = {"Authorization": f"Bearer {cfg.supabase_key}", "apikey": cfg.supabase_key}
         if "--fix" in sys.argv:

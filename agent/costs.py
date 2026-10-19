@@ -22,7 +22,7 @@ PRICES = {
     "claude-haiku-5-5": (0.10, 0.01, 0.50),
 }
 WEB_SEARCH_USD = float(os.getenv("WEB_SEARCH_USD", "0.01"))  # estimativa por busca
-AGENTS = {"openai": "OpenAI", "reviewer": "Revisor", "video": "Agent Vídeo"}
+AGENTS = {"openai": "OpenAI", "reviewer": "Revisor", "video": "Agent Vídeo", "photos": "Fotos"}
 
 current: contextvars.ContextVar["Meter | None"] = contextvars.ContextVar("cost_meter", default=None)
 

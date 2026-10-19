@@ -1,0 +1,19 @@
+{# Só tipografia no fundo escuro da marca, título grande alinhado embaixo. Sem imagem. #}
+<section class="art" id="slide-{{ '%02d' % (i + 1) }}" data-layout="cover" data-cover="tipografico" style="background: var(--ink);">
+  <div class="pad dark">
+    <div class="top">
+      <img class="logo" src="{{ assets }}/{{ v.logo_light }}" alt="{{ brand_name }}">
+      <span class="micro">{{ kicker }}</span>
+    </div>
+    <div style="margin-top: auto; padding-bottom: 56px;">
+      {% if s.tag %}<span class="tag" style="color: var(--serene); border-color: rgba({{ paper_rgb }},.4);">{{ s.tag }}</span>{% endif %}
+      {% if s.eyebrow %}<p class="eyebrow" style="margin-top: {{ 40 if s.tag else 0 }}px;">{{ s.eyebrow }}</p>{% endif %}
+      <h1 style="margin-top: 24px; font-size: 104px; line-height: 1.0;">{{ s.title|br }}</h1>
+      {% if s.lead %}<div class="grid rule" style="margin-top: 40px; padding-top: 28px;"><p class="lead c1-4">{{ s.lead }}</p></div>{% endif %}
+    </div>
+    <div class="foot" style="margin-top: 0;">
+      <span class="micro">{{ site_url }}</span>
+      <span class="micro" style="color: var(--serene);">{{ 'Toque para continuar →' if story else 'Arraste →' }}</span>
+    </div>
+  </div>
+</section>

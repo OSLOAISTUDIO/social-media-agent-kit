@@ -312,3 +312,28 @@ Mesmas regras de legenda do post:
   termina convidando para conversar com a marca, até 3 hashtags.
 - Sem travessão, sem exclamação, sem citar fontes ou links de fontes (as fontes vão só no Telegram).
 """ + ("- Regras de legenda da marca (prevalecem):\n" + esc(CAPTION_RULES) + "\n" if CAPTION_RULES else "")
+
+
+LINKEDIN = """Crie a peça própria do LinkedIn para o post abaixo. Ela NÃO repete o carrossel do Instagram:
+no LinkedIn o público lê com mais calma, no contexto de trabalho, e valoriza análise e consequência
+para o negócio. Mesmo tema e mesmos fatos, outra forma: menos peças, mais densidade, tom mais executivo.
+
+# Formato
+{format}
+
+# Post aprovado (carrossel do Instagram e legenda do LinkedIn, JSON)
+{post}
+{feedback}
+# Regras
+- Use só fatos e números que já estão no post, com a mesma fonte ("Fonte: Veículo, ano.").
+- Cada página avança o argumento; nada de repetir o título com outras palavras.
+- headline com gancho de negócio (consequência, decisão, custo, risco), sem frase de pôster.
+- closing convida a conversar com a """ + esc(BRAND_NAME) + """ sobre o tema, sem tom de anúncio.
+- Português do Brasil, """ + esc(V["language_label"]) + ". " + esc(V.get("style_rules", "")) + """
+""" + ("- Regras de copy da marca (prevalecem):\n" + esc(COPY_RULES) + "\n" if COPY_RULES else "")
+
+LINKEDIN_FORMATS = {
+    "document": "Documento (PDF): abertura (headline + subhead), 3 a 5 páginas densas em pages e o fechamento (closing).",
+    "single": "Uma imagem só: headline e subhead com o insight principal e exatamente 1 item em pages (o dado ou a "
+              "ideia central; big só se houver número com fonte). O argumento completo já está na legenda.",
+}

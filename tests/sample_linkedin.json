@@ -1,0 +1,10 @@
+{
+  "headline": "Agentes em produção:\no que muda no time",
+  "subhead": "Três decisões que separam o piloto que vira rotina do piloto que morre na gaveta.",
+  "pages": [
+    {"title": "Comece pelo processo, não pela ferramenta", "text": "Os times que colocaram agentes em produção escolheram primeiro um fluxo repetitivo com dono claro e métrica de antes e depois.", "big": "3×", "source": "Fonte: Exemplo, 2026."},
+    {"title": "Defina onde o humano aprova", "text": "Aprovação em pontos fixos evita retrabalho e dá confiança para ampliar o escopo sem perder o controle.", "big": null, "source": null},
+    {"title": "Meça custo por tarefa", "text": "Custo por tarefa concluída mostra se o agente se paga e onde vale investir na próxima etapa.", "big": null, "source": null}
+  ],
+  "closing": "Quer mapear o primeiro fluxo do seu time?\nFale com a Atlas."
+}
