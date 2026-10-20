@@ -114,7 +114,25 @@ class LinkedInPage(BaseModel):
     source: str | None = Field(description="'Fonte: Veículo, ano.' quando a página tem número")
 
 
+class ChartItem(BaseModel):
+    label: str = Field(description="Nome do item, até ~22 caracteres")
+    value: float = Field(description="Valor numérico (mesma unidade de todos os itens)")
+    display: str = Field(description="Valor formatado para exibir, ex.: '82%', 'US$ 4 bi', '3×'")
+    note: str = Field(description="Leitura curta do valor, até ~32 caracteres, ex.: '82% já usam no trabalho'")
+
+
+class LinkedInChart(BaseModel):
+    axis_min_label: str = Field(description="Rótulo do começo do eixo, caixa alta curta, ex.: 'MENOS ADOÇÃO'")
+    axis_max_label: str = Field(description="Rótulo do fim do eixo, ex.: 'MAIS ADOÇÃO'")
+    max_value: float = Field(description="Valor do fim do eixo (100 para porcentagem; senão um pouco acima do maior item)")
+    items: list[ChartItem] = Field(description="3 a 6 itens comparáveis, do maior para o menor")
+    source: str = Field(description="'Fonte: Veículo, ano.'")
+
+
 class LinkedInPiece(BaseModel):
+    kicker: str = Field(description="Chamada curta em caixa alta acima do título, até ~28 caracteres, ex.: 'O QUE OS DADOS MOSTRAM'")
+    chart: LinkedInChart | None = Field(description="Gráfico comparativo com números do post (só no layout infográfico; "
+                                                    "null se não houver 3 ou mais números comparáveis com fonte)")
     headline: str = Field(description="Título da peça, até ~70 caracteres, pode quebrar com \n")
     subhead: str = Field(description="Frase de apoio, até ~140 caracteres")
     pages: list[LinkedInPage] = Field(description="3 a 5 páginas no documento; na peça única, só 1 (o dado ou insight principal)")

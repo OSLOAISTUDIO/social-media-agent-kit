@@ -394,7 +394,7 @@ async def write_linkedin(content: dict, layout: dict, feedback: str | None = Non
     """Peça própria do LinkedIn a partir do post (mesmo tema e fatos, outra forma). Guarda de linguagem: 1 rodada."""
     post = clean(content)
     base = prompts.LINKEDIN.format(
-        format=prompts.LINKEDIN_FORMATS[layout["format"]],
+        format=prompts.LINKEDIN_FORMATS[layout["format"]] + prompts.LINKEDIN_CHART[bool(layout.get("chart"))],
         post=json.dumps({"slides": post["slides"], "caption_linkedin": post["caption_linkedin"]}, ensure_ascii=False),
         feedback=f"\n# Orientação do humano (obrigatória)\n{feedback}\n" if feedback else "")
     piece = (await llm.structured(prompts.base_instructions(), base, LinkedInPiece)).model_dump()

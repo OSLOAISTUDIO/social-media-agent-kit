@@ -198,7 +198,33 @@ async def main():
     assert all("/feed/" in a["image"]["url"] for a in ig["assets"])
     print("publicação ok: LinkedIn com documento próprio, Instagram com o carrossel")
 
+    # LinkedIn em infográfico: capa com gráfico + páginas de detalhe no PDF; quem escreve recebe a regra do gráfico
+    brand["linkedin"] = {"rotation": ["infografico-doc"]}
+    calls = len(TEXT_CALLS)
+    p6 = await new_post()
+    li = p6["content"]["_render"]["linkedin"]
+    assert li["layout"] == "infografico-doc" and li["format"] == "document" and len(li["images"]) == 5, li
+    li_prompt = next(x[1] for x in TEXT_CALLS[calls:] if x[0] == "LinkedInPiece")
+    assert "infográfico" in li_prompt and "chart" in li_prompt
+    print("LinkedIn infográfico ok: capa com gráfico + 3 páginas + fechamento no PDF")
+
     httpx.AsyncClient = real
 
 
+def test_setup_layouts():
+    """scripts.setup_layouts só troca rotation/source e cria a seção quando falta (sem perder o resto)."""
+    import tomllib
+
+    from scripts.setup_layouts import set_key
+    base = '[visual]\nink = "#000"\n\n[instagram]\nrotation = ["padrao"]\n\n[[instagram.layouts]]\nid = "x"\nimage = "none"\n'
+    out = set_key(base, "instagram", "rotation", '["x", "split"]')
+    out = set_key(out, "linkedin", "rotation", '["infografico"]')
+    out = set_key(out, "photos", "source", '"library"')
+    t = tomllib.loads(out)
+    assert t["instagram"]["rotation"] == ["x", "split"] and t["instagram"]["layouts"][0]["id"] == "x", t
+    assert t["linkedin"]["rotation"] == ["infografico"] and t["photos"]["source"] == "library" and t["visual"]["ink"] == "#000"
+    print("setup de layouts ok: rotation trocada, layouts da marca preservados, seções novas criadas")
+
+
 asyncio.run(main())
+test_setup_layouts()

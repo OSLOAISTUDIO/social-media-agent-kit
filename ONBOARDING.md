@@ -81,8 +81,9 @@ desligado até você listar as comunidades do tema em `apify_sources.json`. Sem 
 3. **Layouts.** Guarde as referências da empresa em `layouts/<rede>/<id>/ref/` e converta cada uma em
    template (`cover.html.j2` no Instagram, `piece.html.j2` no LinkedIn), seguindo
    `brands/<slug>/layouts/README.md`. Declare a ordem do rodízio em `[instagram]` e `[linkedin]` no
-   `brand.toml`. Sem referências, o rodízio usa os prontos do kit (`foto-cheia`, `tipografico`,
-   `split`; no LinkedIn, `documento`, `destaque` ou `texto`).
+   `brand.toml` (ou rode `./run.sh layouts <slug>`, que pergunta). Sem referências, o rodízio usa os
+   prontos do kit (`foto-cheia`, `tipografico`, `split`; no LinkedIn, `infografico-doc`, `infografico`,
+   `documento`, `destaque` ou `texto`).
 4. Ajuste `apify_sources.json` (termos e comunidades do setor) e `reference_sources.json`.
    Para uma pesquisa mais macro, veja "Pesquisa: do curto prazo ao macro" no README (`scope`,
    `weights`, `news_days` e janelas maiores no Apify).

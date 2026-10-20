@@ -66,7 +66,24 @@ if [[ -x "$VENV/bin/pip" ]]; then
 fi
 
 echo "\n===== O que mudou ($OLD → $NEW) ====="
-awk -v v="$NEW" '$0 ~ "^## "v {p=1; print; next} p && /^## / {exit} p' CHANGELOG.md
+# todas as versões entre a instalada e a nova
+awk -v new="$NEW" -v old="$OLD" '$0 ~ "^## "old {exit} $0 ~ "^## "new {p=1} p' CHANGELOG.md
+
+# Layouts (desde a 1.2): marca que ainda não escolheu os padrões escolhe agora (ou depois, com ./run.sh layouts)
+for b in brands/*/brand.toml; do
+  slug=${b:h:t}
+  [[ "$slug" == _template || "$slug" == exemplo ]] && continue
+  grep -q '^\[instagram\]' "$b" && continue
+  echo "\nA marca $slug ainda não escolheu os layouts do Instagram e do LinkedIn."
+  if [[ -t 0 ]]; then
+    read -r "ANS?Escolher agora? [S/n] "
+    if [[ "$ANS" != [nN]* ]] && "$VENV/bin/python" -m scripts.setup_layouts "$slug"; then
+      git add "$b" && git commit -qm "Layouts padrão da marca $slug" && echo "  ✓ brand.toml atualizado e commitado"
+    fi
+  else
+    echo "  Rode: ./run.sh layouts $slug"
+  fi
+done
 if (( PUSH && ! TESTS_OK )); then
   echo "\nNão enviei ao GitHub porque os testes dos agentes falharam. Corrija e rode: git push origin HEAD"
   exit 1

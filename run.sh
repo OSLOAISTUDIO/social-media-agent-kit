@@ -12,6 +12,9 @@ if [[ "$1" == "setup" ]]; then
   echo "Pronto. Preencha o .env e rode ./run.sh"
   exit 0
 fi
+if [[ "$1" == "layouts" ]]; then  # escolher os layouts padrão da marca: ./run.sh layouts [<slug>]
+  exec "$VENV/bin/python" -m scripts.setup_layouts "${2:-$(grep -E '^BRAND=' .env 2>/dev/null | cut -d= -f2)}"
+fi
 if [[ "$1" == "test" ]]; then
   "$VENV/bin/python" -m tests.test_pipeline
   "$VENV/bin/python" -m tests.test_layouts

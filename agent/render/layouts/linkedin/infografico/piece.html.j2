@@ -1,0 +1,77 @@
+{# Infográfico editorial: chamada, título grande, régua de acento e gráfico comparativo com legenda.
+   format single: só esta peça. format document: esta é a capa e seguem as páginas de detalhe e o fechamento.
+   Sem gráfico (post sem 3 números comparáveis), a capa traz o dado ou a ideia principal em destaque. #}
+{% extends "linkedin/base.html.j2" %}
+{% block css %}
+.ig-kicker { text-align: center; font-size: 17px; letter-spacing: .14em; text-transform: uppercase; color: var(--ink-2); font-weight: 500; }
+.ig-title { font-size: 94px; line-height: .98; letter-spacing: -.04em; font-weight: 500; margin-top: 34px; }
+.ig-sub { font-size: 29px; line-height: 1.35; color: var(--ink-2); margin-top: 26px; max-width: 900px; }
+.ig-rule { width: 88px; height: 4px; background: var(--accent); margin-top: 34px; flex: none; }
+.ig-chart { margin-top: 44px; display: grid; grid-template-columns: 1fr 300px; column-gap: 28px; }
+.ig-axis { display: flex; justify-content: space-between; height: 58px; font-size: 15px; letter-spacing: .1em; text-transform: uppercase; color: var(--ink-2); font-weight: 500; }
+.ig-leg { padding-top: 58px; display: flex; flex-direction: column; }
+.ig-leg > div { border-bottom: 1px solid var(--line); display: flex; gap: 16px; align-items: center; }
+.ig-dot { width: 46px; height: 46px; border-radius: 50%; flex: none; color: #fff; display: flex; align-items: center; justify-content: center; font-size: 17px; font-weight: 500; }
+.ig-leg b { font-weight: 500; font-size: 24px; display: block; line-height: 1.15; }
+.ig-leg p span { font-size: 17px; color: var(--ink-2); }
+{% endblock %}
+{% block pieces %}
+{% set ch = piece.chart %}
+{% set total = piece.pages|length + 2 %}
+<section class="art" id="li-01">
+  <div class="pad">
+    <p class="ig-kicker">{{ piece.kicker or kicker }}</p>
+    <h1 class="ig-title">{{ piece.headline|br }}</h1>
+    {% if piece.subhead %}<p class="ig-sub">{{ piece.subhead }}</p>{% endif %}
+    <div class="ig-rule"></div>
+    {% if ch and ch['items'] %}
+    {% set items = ch['items'][:6] %}
+    {% set n = items|length %}
+    {% set H = 520 %}{% set CW = 560 %}{% set X0 = 6 %}{% set PW = CW - 96 %}
+    {% set pct = items[0].display.strip().endswith('%') %}
+    <div class="ig-chart">
+      <div>
+        <div class="ig-axis"><span>{{ ch.axis_min_label }}</span><span>{{ ch.axis_max_label }}</span></div>
+        <svg viewBox="0 0 {{ CW }} {{ H }}" width="100%" height="{{ H }}" style="display: block; overflow: visible;">
+          {% for f in [0, 0.25, 0.5, 0.75, 1] %}
+          {% set gx = X0 + f * PW %}
+          <line x1="{{ gx }}" y1="0" x2="{{ gx }}" y2="{{ H }}" stroke="var(--line)" stroke-dasharray="4 6"/>
+          <text x="{{ gx }}" y="-10" font-size="15" fill="var(--ink-3)" text-anchor="middle" font-family="{{ v.font_family }}">{{ (ch.max_value * f)|round|int }}{{ '%' if pct else '' }}</text>
+          {% endfor %}
+          <line x1="{{ X0 }}" y1="-20" x2="{{ X0 }}" y2="{{ H }}" stroke="var(--ink)" stroke-width="2"/>
+          {% for it in items %}
+          {% set k = loop.index0 %}
+          {% set c = colors[k % colors|length] %}
+          {% set y = (k + 0.5) * H / n %}
+          {% set y0 = y + (14 if k is even else -14) %}
+          {% set x = X0 + ([[it.value / (ch.max_value or 1), 0]|max, 1]|min) * PW %}
+          {% set s = -1 if k is even else 1 %}
+          <path d="M {{ X0 }},{{ y0 }} C {{ X0 + (x - X0) * 0.38 }},{{ y0 + 22 * s }} {{ X0 + (x - X0) * 0.62 }},{{ y - 22 * s }} {{ x }},{{ y }}" fill="none" stroke="{{ c }}" stroke-width="4" stroke-linecap="round"/>
+          <circle cx="{{ X0 }}" cy="{{ y0 }}" r="7" fill="{{ c }}"/>
+          <circle cx="{{ x }}" cy="{{ y }}" r="12" fill="var(--paper)" stroke="{{ c }}" stroke-width="4"/>
+          <text x="{{ x + 22 }}" y="{{ y + 9 }}" font-size="28" font-weight="500" fill="{{ c }}" font-family="{{ v.font_family }}">{{ it.display }}</text>
+          {% endfor %}
+        </svg>
+      </div>
+      <div class="ig-leg">
+        {% for it in items %}
+        <div style="height: {{ 520 / n }}px;">
+          <span class="ig-dot" style="background: {{ colors[loop.index0 % colors|length] }};">{{ '%02d' % loop.index }}</span>
+          <p><b>{{ it.label }}</b><span>{{ it.note }}</span></p>
+        </div>
+        {% endfor %}
+      </div>
+    </div>
+    <div class="foot" style="margin-top: auto;"><span class="src">{{ ch.source }}</span><span class="micro">{{ site_url }}</span></div>
+    {% else %}
+    {% set pg = piece.pages[0] if piece.pages else none %}
+    <div style="margin-top: auto;">
+      {% if pg and pg.big %}<p class="big" style="font-size: 200px;">{{ pg.big }}</p>{% endif %}
+      {% if pg %}<p class="text" style="margin-top: 28px; font-size: 30px;">{{ pg.text }}</p>{% endif %}
+    </div>
+    <div class="foot" style="margin-top: 56px;"><span class="src">{{ pg.source if pg and pg.source else '' }}</span><span class="micro">{{ site_url }}</span></div>
+    {% endif %}
+  </div>
+</section>
+{% if layout.format == 'document' %}{% include "linkedin/_pages.html.j2" %}{% endif %}
+{% endblock %}

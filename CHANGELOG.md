@@ -2,6 +2,22 @@
 
 Para atualizar uma instalação existente: [UPDATE.md](UPDATE.md) (em resumo, `./scripts/update.sh`).
 
+## 1.4.0 · 2026-10-19
+
+**LinkedIn em infográfico e setup de layouts.**
+
+- Layouts novos do LinkedIn: `infografico` (1 imagem com chamada, título grande, régua de acento e gráfico
+  comparativo com legenda) e `infografico-doc` (PDF com essa capa e, depois, as páginas de detalhe). O
+  gráfico usa só números do post com fonte; sem 3 números comparáveis, a capa destaca o dado principal.
+  Cores das séries em `[visual] chart_colors` (opcional). Novo padrão do LinkedIn no modelo de marca.
+- **`./run.sh layouts [<slug>]`**: escolhe os layouts padrão do Instagram e do LinkedIn e a fonte das fotos,
+  com perguntas (ou flags `--instagram`, `--linkedin`, `--photos`), e grava no `brand.toml` sem mexer nos
+  layouts próprios da marca. O `update.sh` oferece esse passo para marca que ainda não escolheu e agora
+  mostra todas as versões entre a instalada e a nova.
+- `PROMPT_ATUALIZACAO.md`: prompt pronto para atualizar uma instalação com o Claude Code.
+
+Depois de atualizar: `./run.sh layouts <slug>` (o `update.sh` pergunta) e `render_sample --all-layouts --linkedin`.
+
 ## 1.3.0 · 2026-10-19
 
 **Conector Runway (opcional, pago).** Com `RUNWAY_API_KEY`, a cada tema aprovado o bot pergunta:

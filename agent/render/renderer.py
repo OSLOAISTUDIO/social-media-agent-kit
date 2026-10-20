@@ -24,6 +24,10 @@ VISUAL = brand["visual"]
 IDENTITY = brand["identity"]
 
 
+# Cores das séries dos gráficos do LinkedIn ([visual] chart_colors substitui)
+CHART_COLORS = ["#C0392B", "#1F5F99", "#4C8A3A", "#6E3FA3", "#D9771E", "#7A7A7A"]
+
+
 def _rgb(hex_color: str) -> str:
     """'#275279' → '39,82,121' para usar em rgba() no CSS."""
     h = hex_color.lstrip("#")
@@ -168,6 +172,7 @@ async def render_linkedin(piece: dict, layout: dict, photo: Path | None, out_dir
     today = date.today()
     html = env.get_template(f"linkedin/{layout['id']}/piece.html.j2").render(
         piece=piece, layout=layout, W=w, H=h, photo=photo.as_uri() if photo else "",
+        colors=VISUAL.get("chart_colors") or CHART_COLORS,
         assets=cfg.assets_dir.as_uri(), v=VISUAL, ink_rgb=_rgb(VISUAL["ink"]), paper_rgb=_rgb(VISUAL["paper"]),
         brand_name=BRAND_NAME, site_url=cfg.site_url, handle=cfg.instagram_handle,
         kicker=f"{IDENTITY.get('kicker', 'Insights')} · {MESES[today.month - 1]} {today.year}")

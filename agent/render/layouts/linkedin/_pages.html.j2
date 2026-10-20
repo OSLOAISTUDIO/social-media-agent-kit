@@ -1,0 +1,22 @@
+{# Páginas de detalhe e fechamento do documento (usado por documento e infografico-doc). total = páginas + 2. #}
+{% for pg in piece.pages %}
+<section class="art" id="li-{{ '%02d' % (loop.index + 1) }}">
+  <div class="pad">
+    <div class="top"><img class="logo" src="{{ assets }}/{{ v.logo_dark }}" alt="{{ brand_name }}"><span class="micro">{{ '%02d' % (loop.index + 1) }} / {{ '%02d' % total }}</span></div>
+    <div class="stage">
+      <p class="kicker">{{ '%02d' % loop.index }}</p>
+      <h2 style="margin-top: 20px;">{{ pg.title|br }}</h2>
+      {% if pg.big %}<p class="big" style="margin-top: 48px;">{{ pg.big }}</p>{% endif %}
+      <p class="text" style="margin-top: 36px;">{{ pg.text }}</p>
+    </div>
+    <div class="foot"><span class="src">{{ pg.source or '' }}</span><span class="micro">{{ brand_name }}</span></div>
+  </div>
+</section>
+{% endfor %}
+<section class="art" id="li-{{ '%02d' % total }}" style="background: var(--surface);">
+  <div class="pad">
+    <div class="top"><img class="logo" src="{{ assets }}/{{ v.logo_dark }}" alt="{{ brand_name }}"><span class="micro">{{ '%02d' % total }} / {{ '%02d' % total }}</span></div>
+    <div class="stage"><h2>{{ piece.closing|br }}</h2></div>
+    <div class="foot"><span class="micro">{{ site_url }}</span><span class="micro" style="text-transform: none;">{{ brand_name }}</span></div>
+  </div>
+</section>

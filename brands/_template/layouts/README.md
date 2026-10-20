@@ -37,6 +37,9 @@ Capa do Instagram (dentro do loop de slides): `s` (o slide: `title`, `lead`, `ey
 `.dark`, `.photo`, `.top`, `.logo`, `.micro`, `.stage`, `.foot`, `.eyebrow`, `.tag`, `.lead`, `.grid`.
 O `id` da `<section class="art">` precisa ser `slide-{{ '%02d' % (i + 1) }}`.
 
-LinkedIn (`{% extends "linkedin/base.html.j2" %}` e o bloco `pieces`): `piece` (`headline`, `subhead`,
-`pages[]` com `title`, `text`, `big`, `source`, e `closing`), `photo`, `W`, `H`, `kicker`, `site_url`,
-`brand_name`, `assets`, `v`.
+LinkedIn (`{% extends "linkedin/base.html.j2" %}` e o bloco `pieces`): `piece` (`kicker`, `headline`,
+`subhead`, `chart` ou nulo, `pages[]` com `title`, `text`, `big`, `source`, e `closing`), `photo`, `W`,
+`H`, `kicker`, `site_url`, `brand_name`, `assets`, `v`, `colors` (cores das séries). `chart` tem
+`axis_min_label`, `axis_max_label`, `max_value`, `items[]` (`label`, `value`, `display`, `note`) e
+`source`; ele só vem preenchido em layout com `chart = true` no `[[linkedin.layouts]]`. Para um layout
+com capa própria e as páginas de detalhe do kit, inclua `{% include "linkedin/_pages.html.j2" %}`.

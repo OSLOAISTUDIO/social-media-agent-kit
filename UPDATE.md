@@ -4,6 +4,11 @@ Cada versão nova do kit sai como um **patch**: uma tag (`v1.1.0`) no repositór
 mudanças descritas no [CHANGELOG.md](CHANGELOG.md). O kit nunca mexe no pacote da sua marca
 (`brands/<slug>/`); só no motor (`agent/`), nos scripts, nos testes e no modelo `brands/_template`.
 
+## Caminho mais fácil: Claude Code
+
+Abra o Claude Code na pasta da instalação e cole o [PROMPT_ATUALIZACAO.md](PROMPT_ATUALIZACAO.md): ele
+atualiza, resolve conflitos, pergunta os layouts padrão (`./run.sh layouts`), mostra as amostras e envia.
+
 ## Caminho rápido (instalação feita com git, o caso normal)
 
 Na pasta da instalação da empresa:

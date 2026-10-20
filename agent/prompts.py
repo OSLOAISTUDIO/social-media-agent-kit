@@ -332,6 +332,13 @@ para o negócio. Mesmo tema e mesmos fatos, outra forma: menos peças, mais dens
 - Português do Brasil, """ + esc(V["language_label"]) + ". " + esc(V.get("style_rules", "")) + """
 """ + ("- Regras de copy da marca (prevalecem):\n" + esc(COPY_RULES) + "\n" if COPY_RULES else "")
 
+LINKEDIN_CHART = {
+    True: "\n# Gráfico (chart)\nA capa é um infográfico: monte chart com 3 a 6 itens COMPARÁVEIS (mesma unidade) tirados "
+          "dos números do post, com fonte, do maior para o menor; kicker em caixa alta curta. Sem 3 números "
+          "comparáveis com fonte, chart = null (a capa destaca o dado ou a ideia principal da 1ª página).",
+    False: "\nchart = null neste layout. kicker em caixa alta curta.",
+}
+
 LINKEDIN_FORMATS = {
     "document": "Documento (PDF): abertura (headline + subhead), 3 a 5 páginas densas em pages e o fechamento (closing).",
     "single": "Uma imagem só: headline e subhead com o insight principal e exatamente 1 item em pages (o dado ou a "

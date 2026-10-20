@@ -133,15 +133,18 @@ brands/<slug>/
   Cada post usa o seguinte ao do último post (esperando aprovação, aprovado ou publicado; versões
   substituídas não contam). O layout muda principalmente a capa; um `style.css` opcional varia os
   slides internos. Prontos do kit: `foto-cheia`, `tipografico` (sem foto) e `split`.
-- **LinkedIn**: `[linkedin] rotation` com `documento` (PDF próprio, mais denso), `destaque` (uma imagem
-  com o insight principal) ou `texto` (só a legenda). Em "Pedir ajustes", um pedido que começa com
+- **LinkedIn**: `[linkedin] rotation` com `infografico-doc` (PDF com capa em infográfico e páginas de
+  detalhe), `infografico` (uma imagem com título grande e gráfico comparativo), `documento` (PDF denso),
+  `destaque` (uma imagem com foto) ou `texto` (só a legenda). Em "Pedir ajustes", um pedido que começa com
   "no LinkedIn" refaz só essa peça.
 - **Fotos**: com `PEXELS_API_KEY`, layouts com foto buscam fotos grátis em alta resolução (lado menor
   ≥ 2160 px na foto sangrada), não repetem as dos últimos 30 posts e são escolhidas por visão pelo
   Claude Sonnet. Sem foto boa: biblioteca `assets/photos` e, por último, o próximo layout sem foto
   (a prévia avisa). `[photos]` no `brand.toml` escolhe a fonte e o que evitar. O Unsplash fica de
   fora: as diretrizes da API exigem hotlink e vetam uso automatizado.
+- **Escolher os padrões**: `./run.sh layouts <slug>` (perguntas) grava o rodízio e a fonte das fotos no `brand.toml`.
 - Guia para converter as referências da empresa em templates: `brands/_template/layouts/README.md`.
+- Atualizar uma instalação com o Claude Code: [PROMPT_ATUALIZACAO.md](PROMPT_ATUALIZACAO.md).
 
 ## Runway (opcional, pago)
 

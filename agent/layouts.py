@@ -16,16 +16,26 @@ from .config import brand
 KIT = {
     "instagram": {
         # padrao: o de sempre (capa com foto ou só texto, conforme visual.cover_photo); a foto vai também no CTA.
-        "padrao": {"name": "padrão", "image": "photo", "image_area": "full"},
-        "foto-cheia": {"name": "foto cheia", "image": "photo", "image_area": "full"},
-        "tipografico": {"name": "tipográfico", "image": "none"},
-        "split": {"name": "foto e texto", "image": "photo", "image_area": "half"},
+        "padrao": {"name": "padrão", "image": "photo", "image_area": "full",
+                   "desc": "o de antes da 1.2: foto (ou só texto, com cover_photo = false)"},
+        "foto-cheia": {"name": "foto cheia", "image": "photo", "image_area": "full",
+                       "desc": "foto sangrada com véu e título embaixo"},
+        "tipografico": {"name": "tipográfico", "image": "none", "desc": "só texto grande no fundo escuro da marca"},
+        "split": {"name": "foto e texto", "image": "photo", "image_area": "half",
+                  "desc": "foto na metade de cima, texto embaixo"},
     },
     "linkedin": {
-        "documento": {"name": "documento", "format": "document", "size": "1080x1350", "image": "none"},
+        "documento": {"name": "documento", "format": "document", "size": "1080x1350", "image": "none",
+                      "desc": "PDF denso: abertura escura, páginas numeradas e fechamento"},
         "destaque": {"name": "destaque", "format": "single", "size": "1200x1500", "image": "photo",
-                     "image_area": "full"},
-        "texto": {"name": "só texto", "format": "text", "image": "none"},
+                     "image_area": "full", "desc": "1 imagem: foto com o insight principal"},
+        "texto": {"name": "só texto", "format": "text", "image": "none", "desc": "só a legenda, sem arte"},
+        # Infográfico editorial (título grande + gráfico comparativo): imagem única ou capa de um documento
+        "infografico": {"name": "infográfico", "format": "single", "size": "1080x1350", "image": "none", "chart": True,
+                        "desc": "1 imagem: título grande e gráfico comparativo com legenda"},
+        "infografico-doc": {"name": "infográfico + documento", "format": "document", "size": "1080x1350",
+                            "image": "none", "chart": True,
+                            "desc": "PDF: capa em infográfico e, depois, as páginas com os detalhes"},
     },
 }
 DEFAULT_ROTATION = {"instagram": ["padrao"], "linkedin": []}  # LinkedIn sem [linkedin]: recebe o carrossel
