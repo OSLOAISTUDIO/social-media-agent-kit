@@ -269,7 +269,32 @@ async def test_no_credit():
     print("sem crédito na Anthropic ok: post criado sem Revisor e sem vídeo, com aviso no Telegram")
 
 
+async def test_on_error():
+    """Instabilidade e clique duplo ficam quietos; mensagem recusada e falha interna avisam no chat."""
+    from telegram import Chat, Update
+    from telegram.error import BadRequest, NetworkError
+
+    from agent import bot
+
+    sent = []
+
+    async def fake_say(ctx, chat_id, text, kb=None):
+        sent.append(text)
+
+    real_say, real_allowed = bot.say, bot.allowed
+    bot.say, bot.allowed = fake_say, lambda u: True
+    upd = Update(1)
+    upd._effective_chat = Chat(1, "private")
+    for err, n in ((NetworkError("Bad Gateway"), 0), (BadRequest("Message is not modified"), 0),
+                   (BadRequest("Can't parse entities"), 1), (RuntimeError("x"), 2)):
+        await bot.on_error(upd, SimpleNamespace(error=err))
+        assert len(sent) == n, err
+    bot.say, bot.allowed = real_say, real_allowed
+    print("tratador de erros ok: só avisa no chat o que não é instabilidade")
+
+
 async def main():
+    await test_on_error()
     await test_screen_topics()
     pid = await test_create_with_reviewer_and_video()
     pid = await test_human_revision_keeps_video(pid)

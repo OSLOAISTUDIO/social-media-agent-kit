@@ -10,7 +10,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 COPY requirements.txt .
-RUN apt-get update && apt-get install -y --no-install-recommends fonts-inter \
+RUN apt-get update && apt-get install -y --no-install-recommends fonts-inter libatomic1 \
  && pip install --no-cache-dir -r requirements.txt \
  && playwright install --with-deps chromium \
  && rm -rf /var/lib/apt/lists/*

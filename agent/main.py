@@ -40,7 +40,8 @@ def main() -> None:
         logging.warning("APIFY_TOKEN ausente: pesquisa usa só Hacker News, Google News e web search.")
     logging.info("Agent de social media no ar · marca %s (%s) · modelo %s", BRAND_NAME, cfg.brand_slug, cfg.model)
     watchdog.start()
-    build_app().run_polling(allowed_updates=["message", "callback_query"])
+    # bootstrap_retries=-1: se o Telegram der timeout na subida (get_me), tenta de novo em vez de derrubar o worker.
+    build_app().run_polling(allowed_updates=["message", "callback_query"], bootstrap_retries=-1)
 
 
 if __name__ == "__main__":

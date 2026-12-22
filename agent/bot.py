@@ -26,7 +26,7 @@ from zoneinfo import ZoneInfo
 
 from telegram import ForceReply, InlineKeyboardButton as Btn, InlineKeyboardMarkup as Kb, InputMediaPhoto, Update
 from telegram.constants import ParseMode
-from telegram.error import NetworkError, RetryAfter, TimedOut
+from telegram.error import BadRequest, NetworkError, RetryAfter, TimedOut
 from telegram.ext import Application, CallbackQueryHandler, CommandHandler, ContextTypes, MessageHandler, filters
 
 from . import (claude, content, costs, db, layouts, llm, photos, prompts, publisher, research, reviewer, runway, video,
@@ -1160,12 +1160,21 @@ async def on_text(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
 
 
 async def on_error(update: object, ctx: ContextTypes.DEFAULT_TYPE):
-    """Falhas passageiras de rede do Telegram (Bad Gateway, timeout) viram aviso curto; o resto vai completo."""
+    """Falhas passageiras de rede do Telegram (Bad Gateway, timeout) viram aviso curto; o resto vai completo e avisa no chat."""
     err = ctx.error
-    if isinstance(err, (NetworkError, TimedOut)):
+    if isinstance(err, BadRequest) and "not modified" in str(err).lower():
+        return  # clique duplo: os botões já tinham saído
+    # BadRequest herda de NetworkError, mas é mensagem recusada, não instabilidade
+    if isinstance(err, NetworkError) and not isinstance(err, BadRequest):
         log.warning("Telegram instável: %s", err)
         return
     log.error("erro não tratado", exc_info=err)
+    if isinstance(update, Update) and allowed(update):
+        try:
+            await say(ctx, update.effective_chat.id, f"Não consegui concluir.\n<code>{e(str(err))[:600]}</code>\n"
+                                                     "Tente de novo. Se for um post, use /pendentes.")
+        except Exception:
+            log.exception("aviso de erro não enviado")
 
 
 def build_app() -> Application:

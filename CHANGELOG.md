@@ -2,6 +2,12 @@
 
 Para atualizar uma instalação existente: [UPDATE.md](UPDATE.md) (em resumo, `./scripts/update.sh`).
 
+## 1.4.1 · 2026-12-22
+
+- Dockerfile instala `libatomic1`: sem ela, o build falha no `playwright install`.
+- Timeout do Telegram na subida não derruba mais o bot (`bootstrap_retries=-1`).
+- Mensagem recusada pelo Telegram e falhas internas avisam no chat, em vez de sair no log como instabilidade.
+
 ## 1.4.0 · 2026-10-19
 
 **LinkedIn em infográfico e setup de layouts.**
