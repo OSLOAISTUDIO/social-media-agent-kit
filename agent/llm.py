@@ -62,7 +62,7 @@ async def structured(
 
     resp = await client().responses.parse(input=prompt, **kwargs)
     meter(resp)
-    for _ in range(max_tool_rounds):
+    for k in range(max_tool_rounds):
         calls = [o for o in resp.output if o.type == "function_call"]
         if not calls:
             break
@@ -75,12 +75,26 @@ async def structured(
                 result = f"Erro: {e}"
             log.info("tool %s(%s)", call.name, call.arguments[:120])
             outputs.append({"type": "function_call_output", "call_id": call.call_id, "output": result})
+        if k == max_tool_rounds - 1:  # última rodada: sem mais consultas, precisa responder
+            kwargs["tool_choice"] = "none"
         resp = await client().responses.parse(input=outputs, previous_response_id=resp.id, **kwargs)
         meter(resp)
 
     if resp.output_parsed is None:
         raise RuntimeError(f"Modelo não devolveu saída estruturada: {resp.output_text[:500]}")
     return resp.output_parsed
+
+
+TRANSCRIBE_USD_MIN = 0.0045  # gpt-transcribe, conferido em 2026-12-22
+
+
+async def transcribe(audio: bytes, filename: str, seconds: int) -> str:
+    """Texto de uma mensagem de voz. O nome precisa da extensão: é por ela que a API sabe o formato."""
+    # gpt-transcribe usa `languages`; os modelos antigos, `language`
+    hint = {"languages": ["pt"]} if cfg.transcribe_model == "gpt-transcribe" else {"language": "pt"}
+    r = await client().audio.transcriptions.create(model=cfg.transcribe_model, file=(filename, audio), **hint)
+    costs.record_usd("openai", seconds / 60 * TRANSCRIBE_USD_MIN)
+    return r.text.strip()
 
 
 async def generate_image(prompt: str, out_path, *, model: str | None = None, size: str = "1024x1536",

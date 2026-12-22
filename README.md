@@ -23,7 +23,7 @@ nas próprias contas.
 ## Fluxo
 
 ```
-Segunda 09:00  "Quantos posts esta semana?"  [1] [2] [Nenhum]
+Segunda 09:00  "Quantos posts esta semana?"  [1] a [5] [Nenhum]
       │
 Tema?          "Quer indicar algum tema?"  [Indicar um tema] [Pode pesquisar]
                · geral (um assunto ou ângulo para a semana) → vira o direcionamento da pesquisa
@@ -33,7 +33,7 @@ Tema?          "Quer indicar algum tema?"  [Indicar um tema] [Pode pesquisar]
 Revisor        Afina o pedido ou direcionamento antes de pesquisar (Claude Sonnet)
       │
 Pesquisa       Google Trends, Reddit e X (Apify) + Hacker News + Google News + criadores de
-               referência (YouTube/Instagram) + busca na web do modelo → 4 a 5 temas com nota
+               referência (YouTube/Instagram) + busca na web do modelo → 4 a 7 temas com nota
                (potencial viral, novidade, relevância, autoridade da marca)
       │
 Revisor        Classifica: dentro do tema-macro? o que a pesquisa diz está nas fontes (abre os
@@ -99,11 +99,21 @@ com título e canal. Se o YouTube bloquear a leitura direta (comum em servidores
 | `/pesquisar <foco>` | Refaz a pesquisa da semana com um direcionamento |
 | `/status` | Situação da semana e custo OpenAI acumulado |
 | `/pendentes` | Reenvia prévia e botões de posts esperando aprovação |
+| `/calendario` | Agendados e vagas livres dos próximos 14 dias |
+| `/resultados` | Posts que renderam mais (métricas do Buffer), que também orientam a pesquisa de temas |
+| `/cancelar` | Para a pesquisa ou criação em curso e a pergunta em aberto (publicação em curso não para) |
 | `/verificar` | Confere se o último post saiu em todas as redes |
 | `/x` | Frente X: modo, tweets por semana, linguagem, tom e "gerar um tweet agora" |
 | `/tweet <assunto>` | Tweet de opinião sobre um assunto |
 
 Em grupo, o bot só lê comandos e respostas às mensagens dele; o resto da conversa é ignorado.
+
+**Voz e foto.** Uma mensagem de voz vale como texto em qualquer pedido ou resposta: o bot mostra o que entendeu e
+segue. Para usar uma foto sua na capa, toque em [Enviar foto] na prévia ou mande a foto (de preferência como
+arquivo) com um post em aprovação; se o layout da vez não usa foto, vai o próximo que usa.
+
+**Sozinho, todo dia:** guarda as métricas dos posts, apaga peças encerradas há mais de `RETENTION_DAYS` dias (90; o
+arquivo final fica) e avisa quando sai versão nova do kit.
 
 ## Pacote de marca
 
@@ -158,8 +168,8 @@ aviso. Modelos: `RUNWAY_IMAGE_MODEL` e `RUNWAY_VIDEO_MODEL`.
 
 ## Pesquisa: do curto prazo ao macro
 
-O padrão é neutro: últimos 7 dias, sempre dentro do tema-macro, com os quatro critérios do ranking
-com o mesmo peso. Para ajustar, use no `brand.toml` (todos opcionais):
+O padrão é neutro: últimos 7 dias, sempre dentro do tema-macro, com o ranking por tração (40%),
+novidade (25%), relevância (20%) e autoridade da marca (15%). Para ajustar, use no `brand.toml` (todos opcionais):
 
 | Campo `[research]` | O que faz |
 |---|---|
@@ -203,6 +213,9 @@ agent/
   reviewer.py      Agent Revisor: pedido, temas, plano, post, legendas e tweets (1 ajuste por etapa)
   video.py         Agent Vídeo: decide, escreve a animação (CSS) e grava o MP4 do slide animado
   xarm.py          frente X: configurações, cota semanal, escrita e revisão dos tweets
+  metrics.py       resultado dos posts (métricas do Buffer) para orientar os próximos temas
+  cleanup.py       apaga do volume e do Supabase as peças de posts antigos (RETENTION_DAYS)
+  updates.py       aviso de versão nova do kit
   watchdog.py      vigia do polling do Telegram (reinicia o processo se o bot travar)
   illustration.py  slide de ilustração (gpt-image-2 + referência de estilo da marca)
   render/          template das peças + Playwright (PNG 2×, JPEG para redes, PDF vetorial)

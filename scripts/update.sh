@@ -34,14 +34,15 @@ git fetch -q kit --tags
 TARGET="kit/$REF"; git rev-parse -q --verify "refs/tags/$REF" >/dev/null && TARGET="$REF"
 NEW="$(git show "$TARGET:VERSION" 2>/dev/null || echo '?')"
 if git merge-base --is-ancestor "$TARGET" HEAD; then
-  echo "Já está na versão $OLD (nada novo em $REF)."; exit 0
-fi
-echo "Aplicando a versão $NEW..."
-if ! git merge --no-edit -m "Atualiza o kit para a versão $NEW" "$TARGET"; then
+  echo "Já está na versão $OLD (nada novo em $REF)."
+  (( PUSH )) || exit 0
+  # Com --push segue: é o caso de quem resolveu um conflito ou atualizou antes sem enviar
+  echo "Conferindo e enviando o que ainda não foi para o GitHub..."
+elif echo "Aplicando a versão $NEW..."; ! git merge --no-edit -m "Atualiza o kit para a versão $NEW" "$TARGET"; then
   echo "\nConflito ao juntar a versão nova (arquivos do motor que a empresa também alterou):"
   git diff --name-only --diff-filter=U | sed 's/^/  - /'
   echo "Resolva cada arquivo (mantenha as mudanças do kit e reaplique as suas), depois:"
-  echo "  git add <arquivos> && git commit && ./scripts/update.sh"
+  echo "  git add <arquivos> && git commit && ./scripts/update.sh --push"
   echo "Para desistir: git merge --abort"
   exit 1
 fi
@@ -60,6 +61,11 @@ if [[ -x "$VENV/bin/pip" ]]; then
     echo "  ✓ testes de layouts, fotos, LinkedIn e Runway ok"
   else
     TESTS_OK=0; echo "  ✗ testes de layouts falharam: rode ./run.sh test para ver o detalhe"
+  fi
+  if "$VENV/bin/python" -m tests.test_fixes >/dev/null 2>&1; then
+    echo "  ✓ testes de publicação e do bot ok"
+  else
+    TESTS_OK=0; echo "  ✗ testes de publicação e do bot falharam: rode ./run.sh test para ver o detalhe"
   fi
   "$VENV/bin/python" -m tests.test_pipeline >/dev/null 2>&1 && echo "  ✓ teste do pipeline ok" || \
     echo "  ! teste do pipeline falhou (pode ser teste antigo, específico da marca): confira com ./run.sh test"
@@ -85,10 +91,15 @@ for b in brands/*/brand.toml; do
   fi
 done
 if (( PUSH && ! TESTS_OK )); then
-  echo "\nNão enviei ao GitHub porque os testes dos agentes falharam. Corrija e rode: git push origin HEAD"
+  echo "\nNão enviei ao GitHub porque os testes falharam. Corrija e rode: git push origin HEAD"
   exit 1
 elif (( PUSH )); then
-  git push origin HEAD
+  if ! git push origin HEAD; then
+    echo "\nO GitHub recusou o envio. Se a mensagem acima fala em 'workflow', libere e tente de novo:"
+    echo "  gh auth refresh -h github.com -s workflow && ./scripts/update.sh --push"
+    echo "  (se você usa token pessoal, em GH_TOKEN por exemplo, marque nele a permissão 'workflow')"
+    exit 1
+  fi
   echo "\nEnviado ao GitHub da empresa: o Railway começa o deploy (se estiver conectado ao repositório)."
 else
   echo "\nPróximo passo: git push origin HEAD  (ou railway up --detach, se o Railway não estiver ligado ao GitHub)"

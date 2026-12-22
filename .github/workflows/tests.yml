@@ -1,0 +1,23 @@
+# Testes do kit a cada mudança. Nas cópias das empresas o job não roda (ver o if).
+name: testes
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  testes:
+    if: github.repository == 'OSLOAISTUDIO/social-media-agent-kit'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: sudo apt-get update && sudo apt-get install -y fonts-inter
+      - run: pip install -r requirements.txt && playwright install --with-deps chromium
+      - run: python -m tests.test_fixes
+      - run: python -m tests.test_agents
+      - run: python -m tests.test_layouts
+      - run: python -m tests.test_runway
+      - run: python -m tests.test_pipeline

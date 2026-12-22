@@ -51,7 +51,7 @@ async def _youtube(client: httpx.AsyncClient, ch: dict, since: datetime) -> list
         about = [l for l in unescape(desc.group(1) if desc else "").splitlines()
                  if "http" not in l and "@" not in l and len(l.strip()) > 25][:2]
         n_views = f"{int(views.group(1)):,}".replace(",", ".") if views else "0"
-        out.append(f"[YouTube {ch['name']} · {when:%d/%m} · {n_views} views] "
+        out.append(f"[YouTube {ch['name']} · {f'{when:%d/%m}' if when else 'sem data'} · {n_views} views] "
                    f"{_clip(title.group(1) if title else '', 140)}"
                    f"{' | ' + _clip(' '.join(about), 200) if about else ''} {link.group(1) if link else ''}")
     return out

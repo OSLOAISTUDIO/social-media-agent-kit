@@ -1,31 +1,31 @@
 # Prompt de atualização
 
 Cole o texto abaixo numa sessão do Claude Code aberta **na pasta da instalação da empresa** (onde
-ficam `agent/`, `brands/` e `VERSION`). Troque o que está entre colchetes.
+ficam `agent/`, `brands/` e `VERSION`). Funciona a partir de qualquer versão.
 
 ---
 
-Quero atualizar o Social Media Agent desta pasta para a última versão do kit público
-https://github.com/OSLOAISTUDIO/social-media-agent-kit (veja VERSION e CHANGELOG.md) e configurar
-as novidades para a marca [slug da marca].
+Atualize o Social Media Agent desta pasta para a última versão do kit público
+https://github.com/OSLOAISTUDIO/social-media-agent-kit e me explique em português simples o que mudou.
 
-1. Confira onde estamos: `cat VERSION`, `git status`, `git remote -v`. Se o remoto `kit` ainda
-   apontar para OSLOTEAM, troque para `https://github.com/OSLOAISTUDIO/social-media-agent-kit.git`.
-2. Rode `./scripts/update.sh` (sem `--push`). Se der conflito, resolva mantendo a versão nova do kit
-   e reaplicando por cima o que esta instalação tem de próprio (personalizações de motor da marca),
-   e me mostre o que você manteve.
-3. Layouts: rode `./run.sh layouts [slug]` comigo. Padrões que eu quero:
-   - Instagram, rodízio: [ex.: foto-cheia, tipografico, split | "os da marca"]
-   - LinkedIn: [ex.: infografico-doc, infografico]
-   - Fotos: [search_then_library | library | search]
-   Se eu tiver referências de layout da empresa em [pasta], converta em templates seguindo
-   `brands/[slug]/layouts/README.md` (ou `brands/_template/layouts/README.md`) antes de escolher.
-4. Gere as amostras com `BRAND=[slug] ~/.venvs/social-media-agent/bin/python -m tests.render_sample --all-layouts --linkedin`
-   e me mostre a capa de cada layout para eu aprovar.
-5. Chaves novas opcionais (eu cadastro, digitação oculta; nunca peça no chat):
-   `./scripts/set_secrets.sh agent PEXELS_API_KEY RUNWAY_API_KEY`.
-6. Rode `./run.sh test`; com tudo ok, `git push origin HEAD` (o deploy sai pela plataforma da empresa;
-   no Railway sem GitHub conectado, `railway up --detach`, conferindo antes `railway whoami`).
-7. Confira no Telegram: `/status` mostra o rodízio de layouts, as fotos e (com a chave) o Runway.
+1. Confira onde estamos: `cat VERSION`, `git status`, `git remote -v`, e qual marca está em `brands/` (fora
+   `_template` e `exemplo`). Se houver alteração não salva, me mostre e pergunte antes de seguir. Se o remoto `kit`
+   existir e apontar para outro endereço, troque para `https://github.com/OSLOAISTUDIO/social-media-agent-kit.git`.
+2. Leia no CHANGELOG do kit as versões entre a instalada e a nova. Antes de enviar, me avise do que apaga ou muda
+   algo sozinho. Na 1.5: peças de posts encerrados há mais de 90 dias saem do volume e do Supabase. Se eu quiser
+   guardar tudo, defina `RETENTION_DAYS=0` na plataforma de deploy antes do passo 6.
+3. Atualize sem enviar:
+   `zsh <(curl -fsSL https://raw.githubusercontent.com/OSLOAISTUDIO/social-media-agent-kit/main/scripts/update.sh)`
+   Se der conflito, mantenha a versão nova do kit, reaplique por cima só o que esta instalação tem de próprio e me
+   mostre o que você manteve. Sem git (pasta baixada como ZIP): siga "Sem git" no UPDATE.md.
+4. Se a marca ainda não escolheu os layouts (sem `[instagram]` no `brand.toml`), rode `./run.sh layouts` comigo.
+5. Rode `./run.sh test`. Se algo falhar, pare e me mostre; não envie.
+6. Me peça o ok e então envie: `git push origin HEAD`. Se o GitHub recusar por causa de `workflow`, rode
+   `gh auth refresh -h github.com -s workflow` e repita (se a conta usa token pessoal, me peça para marcar nele a
+   permissão `workflow`). O deploy sai pela plataforma da empresa; no Railway sem
+   GitHub conectado, confira a conta com `railway whoami` e rode `railway up --detach`.
+7. Confirme nos logs a linha "Agent de social media no ar" e me peça para mandar `/status` no Telegram: a primeira
+   linha mostra a versão nova.
 
-Regras: não mude nada fora desta pasta; personalização da marca fica em `brands/[slug]/`.
+Regras: não mude nada fora desta pasta nem o conteúdo de `brands/`; nunca peça chaves no chat (chave nova é com
+`./scripts/set_secrets.sh agent NOME_DA_CHAVE`, digitação oculta).

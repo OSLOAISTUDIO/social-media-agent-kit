@@ -170,9 +170,10 @@ async def for_layout(content: dict, layout: dict, out_dir: Path) -> tuple[tuple[
         rw = content.setdefault("_runway", {"credits": 0})
         try:
             cover, c1 = await runway.image(content, out_dir / "photos" / "runway-cover.png", "Opening shot")
+            rw["credits"] += c1  # já gasto, mesmo que a próxima falhe
             cta, c2 = await runway.image(content, out_dir / "photos" / "runway-cta.png",
                                          "Closing shot of the same scene, different angle")
-            rw["credits"] += c1 + c2
+            rw["credits"] += c2
             gen = {"source": "Runway", "author": "gerada", "author_url": "", "page_url": ""}
             return (cover, cta), {"credits": [{**gen, "slot": "capa"}, {**gen, "slot": "CTA"}], "pool": []}
         except runway.RunwayError as ex:  # sem crédito ou falha: o post segue no caminho free
@@ -186,12 +187,17 @@ async def for_layout(content: dict, layout: dict, out_dir: Path) -> tuple[tuple[
         area = layout.get("image_area", "full")
         cands = await search(queries(content, layout), area, avoid)
         ordered, reason = await rank(cands, content, layout, out_dir / "photo-candidates")
-        if ordered:
-            cover = await download(ordered[0], out_dir / "photos")
-            cta_c = ordered[1] if len(ordered) > 1 else ordered[0]
-            cta = await download(cta_c, out_dir / "photos")
-            return (cover, cta), {"credits": [credit(ordered[0], "capa"), credit(cta_c, "CTA")],
-                                  "pool": ordered[2:], "reason": reason}
+        got: list[tuple[dict, Path]] = []
+        while ordered and len(got) < 2:  # download que falha passa para a próxima candidata
+            c = ordered.pop(0)
+            try:
+                got.append((c, await download(c, out_dir / "photos")))
+            except httpx.HTTPError as ex:
+                log.warning("download da foto %s falhou: %s", c["key"], ex)
+        if got:
+            (cover_c, cover), (cta_c, cta) = got[0], got[-1]
+            return (cover, cta), {"credits": [credit(cover_c, "capa"), credit(cta_c, "CTA")],
+                                  "pool": ordered, "reason": reason}
         log.info("busca de fotos sem candidata boa (%s)", ", ".join(queries(content, layout)))
         if src == "search":
             return (None, None), {}
@@ -202,10 +208,15 @@ async def next_cover(content: dict, out_dir: Path) -> tuple[Path, dict] | None:
     """Próxima candidata já coletada para a capa (botão Outra foto): sem nova busca, custo zero."""
     info = content.get("_photo") or {}
     pool = list(info.get("pool") or [])
-    if not pool:
+    path = None
+    while pool and not path:
+        c = pool.pop(0)
+        try:
+            path = await download(c, out_dir / "photos")
+        except httpx.HTTPError as ex:
+            log.warning("download da foto %s falhou: %s", c["key"], ex)
+    if not path:
         return None
-    c = pool.pop(0)
-    path = await download(c, out_dir / "photos")
     credits = [credit(c, "capa")] + [x for x in info.get("credits", []) if x["slot"] != "capa"]
     return path, {**info, "credits": credits, "pool": pool}
 

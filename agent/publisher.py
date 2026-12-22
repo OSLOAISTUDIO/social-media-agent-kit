@@ -10,6 +10,7 @@ Buffer (API GraphQL, inclusa no plano gratuito):
 """
 from __future__ import annotations
 
+import json
 import logging
 import shutil
 from datetime import datetime, timedelta, timezone
@@ -27,29 +28,54 @@ DAYS = ["MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN"]
 
 # ---------- quando publicar ----------
 
-def next_slot(after: datetime | None = None, slots: list[str] | None = None) -> datetime:
-    """Próximo horário da grade. Slot "TUE 10:00" = toda terça; "12:30" = todo dia (grade do X)."""
+def _taken(table: str, column: str) -> set[datetime]:
+    """Horários já ocupados por publicações agendadas (posts ou tweets)."""
+    out = set()
+    for r in db.rows(f"SELECT {column} AS reg FROM {table} WHERE status = 'published' ORDER BY id DESC LIMIT 60"):
+        if when := json.loads(r["reg"] or "{}").get("when"):
+            out.add(datetime.fromisoformat(when))
+    return out
+
+
+EXTRA_DAYS = ["MON", "WED", "FRI", "TUE", "THU", "SAT", "SUN"]
+
+
+def week_slots(now: datetime) -> list[str]:
+    """Grade de POST_SLOTS; se a semana tem mais posts do que vagas, entram outros dias, na hora da 1ª vaga."""
+    slots = list(cfg.slots)
+    w = db.row("SELECT n_posts FROM weeks WHERE week_start = ?", (now.date() - timedelta(days=now.weekday())).isoformat())
+    used = {s.split()[0].upper() for s in slots if " " in s}
+    if len(used) == len(slots):  # vaga sem dia já vale para a semana inteira
+        free = [d for d in EXTRA_DAYS if d not in used]
+        slots += [f"{d} {slots[0].split()[-1]}" for d in free[:max(((w or {}).get("n_posts") or 0) - len(slots), 0)]]
+    return slots
+
+
+def next_slot(after: datetime | None = None, slots: list[str] | None = None,
+              taken: set[datetime] | None = None) -> datetime:
+    """Próximo horário livre da grade. Slot "TUE 10:00" = toda terça; "12:30" = todo dia (grade do X)."""
     tz = ZoneInfo(cfg.timezone)
     now = after or datetime.now(tz)
+    taken = _taken("posts", "metricool") if taken is None else taken
     candidates = []
-    for slot in slots or cfg.slots:
+    for slot in slots or week_slots(now):
         parts = slot.split()
         h, m = map(int, parts[-1].split(":"))
         if len(parts) == 1:
             dt = now.replace(hour=h, minute=m, second=0, microsecond=0)
-            if dt <= now + timedelta(minutes=15):
-                dt += timedelta(days=1)
+            step = 1
         else:
             delta = (DAYS.index(parts[0].upper()) - now.weekday()) % 7
             dt = (now + timedelta(days=delta)).replace(hour=h, minute=m, second=0, microsecond=0)
-            if dt <= now + timedelta(minutes=15):
-                dt += timedelta(days=7)
+            step = 7
+        while dt <= now + timedelta(minutes=15) or dt in taken:
+            dt += timedelta(days=step)
         candidates.append(dt)
     return min(candidates)
 
 
 def next_x_slot(after: datetime | None = None) -> datetime:
-    return next_slot(after, cfg.x_slots)
+    return next_slot(after, cfg.x_slots, _taken("tweets", "buffer"))
 
 
 def asap() -> datetime:
@@ -178,6 +204,11 @@ async def _buffer_queue_check(client: httpx.AsyncClient, channel_id: str, needed
     except Exception as e:  # checagem é proteção extra; se a consulta falhar, segue e o Buffer valida
         log.warning("não consegui ler a fila do Buffer: %s", e)
         return
+    if needed > cfg.buffer_queue_limit:  # nunca cabe, nem com a fila vazia
+        raise QueueFull(
+            f"Este post precisa de {needed} lugares na fila do {label} e o plano do Buffer permite "
+            f"{cfg.buffer_queue_limit} agendados por canal: nenhum horário resolve. Poste agora (não usa a fila) ou "
+            "publique menos stories (variável STORY_FRAMES).")
     if used + needed > cfg.buffer_queue_limit:
         raise QueueFull(
             f"A fila do {label} no Buffer tem {used} posts agendados e este post precisa de {needed} "
@@ -206,6 +237,51 @@ async def _buffer_post(client: httpx.AsyncClient, channel: str, text: str, asset
     return res["post"]
 
 
+async def _add(out: list[dict], label: str, call) -> None:
+    """Acrescenta uma publicação a `out`. Antes da primeira criada, a falha sobe (nada saiu, dá para repetir).
+    Depois dela, a falha fica registrada: repetir o post inteiro duplicaria o que já foi criado."""
+    try:
+        out.append({"label": label, **await call})
+    except (RuntimeError, httpx.HTTPError) as ex:
+        if all(x.get("error") for x in out):
+            raise
+        log.warning("%s falhou: %s", label, ex)
+        out.append({"label": label, "id": None, "error": str(ex) or type(ex).__name__})
+
+
+async def _post_feed(bf: httpx.AsyncClient, channel: str, c: dict, feed_urls: list[str], due: datetime | None,
+                     video: dict | list[dict] | None = None) -> dict:
+    meta = {"instagram": {"type": "post", "shouldShareToFeed": True}}
+    images = [{"image": {"url": u}} for u in feed_urls]
+    assets = feed_assets(feed_urls, video)
+    try:
+        return await _buffer_post(bf, channel, c["caption_instagram"], assets, due, meta)
+    except RuntimeError as e:
+        if assets == images:
+            raise
+        # carrossel com vídeo recusado: sai só com imagens (o slide animado vira o pôster)
+        log.warning("carrossel com vídeo falhou (%s); publicando só com imagens", e)
+        return await _buffer_post(bf, channel, c["caption_instagram"], images, due, meta)
+
+
+async def _post_story(bf: httpx.AsyncClient, channel: str, url: str, due: datetime | None) -> dict:
+    return await _buffer_post(bf, channel, "", [{"image": {"url": url}}], due,
+                              {"instagram": {"type": "story", "shouldShareToFeed": False}})
+
+
+async def _post_linkedin(bf: httpx.AsyncClient, channel: str, c: dict, urls: list[str], thumb: str | None,
+                         pdf_url: str | None, due: datetime | None) -> dict:
+    """Peça do LinkedIn: documento (PDF), imagens ou só texto (urls vazio)."""
+    if pdf_url:
+        title = ((c.get("_linkedin") or {}).get("headline") or c["slides"][0]["title"]).replace("\n", " ")
+        doc = {"url": pdf_url, "title": title} | ({"thumbnailUrl": thumb} if thumb else {})
+        try:
+            return await _buffer_post(bf, channel, c["caption_linkedin"], [{"document": doc}], due)
+        except RuntimeError as e:  # documento recusado: cai para imagens
+            log.warning("LinkedIn em PDF falhou (%s); publicando como imagens", e)
+    return await _buffer_post(bf, channel, c["caption_linkedin"], [{"image": {"url": u}} for u in urls], due)
+
+
 async def publish_buffer(c: dict, feed_urls: list[str], story_urls: list[str], pdf_url: str | None,
                          when: datetime, now: bool = False, li_urls: list[str] | None = None,
                          video: dict | list[dict] | None = None) -> list[dict]:
@@ -225,39 +301,16 @@ async def publish_buffer(c: dict, feed_urls: list[str], story_urls: list[str], p
 
         due = None if now else when
         if "instagram" in cfg.networks:
-            ig_meta = {"instagram": {"type": "post", "shouldShareToFeed": True}}
-            images = [{"image": {"url": u}} for u in feed_urls]
-            assets = feed_assets(feed_urls, video)
-            try:
-                post = await _buffer_post(bf, ch["instagram"], c["caption_instagram"], assets, due, ig_meta)
-            except RuntimeError as e:
-                if assets == images:
-                    raise
-                # carrossel com vídeo recusado: sai só com imagens (o slide animado vira o pôster)
-                log.warning("carrossel com vídeo falhou (%s); publicando só com imagens", e)
-                post = await _buffer_post(bf, ch["instagram"], c["caption_instagram"], images, due, ig_meta)
-            out.append({"label": "Instagram feed", **post})
+            await _add(out, "Instagram feed", _post_feed(bf, ch["instagram"], c, feed_urls, due, video))
             # Stories na mesma ordem do carrossel, 1 minuto entre cada quadro.
             for i, u in enumerate(story_urls, 1):
-                out.append({"label": f"Story {i}", **await _buffer_post(
-                    bf, ch["instagram"], "", [{"image": {"url": u}}], None if now else when + timedelta(minutes=i),
-                    {"instagram": {"type": "story", "shouldShareToFeed": False}})})
+                await _add(out, f"Story {i}", _post_story(bf, ch["instagram"], u,
+                                                          None if now else when + timedelta(minutes=i)))
 
         if "linkedin" in cfg.networks:
             # Peça própria do LinkedIn (li_urls; [] = só texto) ou, sem ela, as imagens do carrossel
             li = li_urls if li_urls is not None else feed_urls
-            images = [{"image": {"url": u}} for u in li]
-            if pdf_url:
-                title = ((c.get("_linkedin") or {}).get("headline") or c["slides"][0]["title"]).replace("\n", " ")
-                try:
-                    out.append({"label": "LinkedIn", **await _buffer_post(
-                        bf, ch["linkedin"], c["caption_linkedin"],
-                        [{"document": {"url": pdf_url, "thumbnailUrl": (li or feed_urls)[0], "title": title}}], due)})
-                except RuntimeError as e:  # documento recusado: cai para imagens
-                    log.warning("LinkedIn em PDF falhou (%s); publicando como imagens", e)
-                    out.append({"label": "LinkedIn", **await _buffer_post(bf, ch["linkedin"], c["caption_linkedin"], images, due)})
-            else:
-                out.append({"label": "LinkedIn", **await _buffer_post(bf, ch["linkedin"], c["caption_linkedin"], images, due)})
+            await _add(out, "LinkedIn", _post_linkedin(bf, ch["linkedin"], c, li, (li or feed_urls)[0], pdf_url, due))
     return out
 
 
@@ -297,7 +350,8 @@ async def verify_tweet(tweet_id: int) -> dict:
         orgs = (await _gql(bf, "{ account { organizations { id } } }"))["account"]["organizations"]
         found = {}
         for org in orgs:
-            d = await _gql(bf, POSTS_Q, {"i": {"organizationId": org["id"], "filter": {"channelIds": [ch["twitter"]]}}})
+            d = await _gql(bf, POSTS_Q, {"i": {"organizationId": org["id"], "filter": {"channelIds": [ch["twitter"]]},
+                                             "sort": NEWEST}})
             found |= {e["node"]["id"]: e["node"] for e in d["posts"]["edges"]}
     n = found.get(pid, {})
     return {"id": pid, "status": n.get("status", "desconhecido"), "link": n.get("externalLink"),
@@ -345,17 +399,46 @@ async def publish_metricool(c: dict, feed_urls: list[str], story_urls: list[str]
     async with httpx.AsyncClient(timeout=120, headers={"X-Mc-Auth": cfg.metricool_token}) as mc:
         feed = [await _mc_normalize(mc, u) for u in feed_urls]
         if "instagram" in cfg.networks:
-            out.append(await _mc_schedule(mc, network="instagram", text=c["caption_instagram"], media=feed, when=when))
+            await _add(out, "Instagram feed", _mc_schedule(mc, network="instagram", text=c["caption_instagram"],
+                                                           media=feed, when=when))
+
+            async def story(url: str, at: datetime) -> dict:
+                return await _mc_schedule(mc, network="instagram", text="", media=[await _mc_normalize(mc, url)],
+                                          when=at, ig_type="STORY")
             for i, u in enumerate(story_urls, 1):
-                out.append(await _mc_schedule(mc, network="instagram", text="", media=[await _mc_normalize(mc, u)],
-                                              when=when + timedelta(minutes=i), ig_type="STORY"))
+                await _add(out, f"Story {i}", story(u, when + timedelta(minutes=i)))
         if "linkedin" in cfg.networks:
-            media = feed if li_urls is None else [await _mc_normalize(mc, u) for u in li_urls]
-            out.append(await _mc_schedule(mc, network="linkedin", text=c["caption_linkedin"], media=media, when=when))
+            async def linkedin() -> dict:
+                media = feed if li_urls is None else [await _mc_normalize(mc, u) for u in li_urls]
+                return await _mc_schedule(mc, network="linkedin", text=c["caption_linkedin"], media=media, when=when)
+            await _add(out, "LinkedIn", linkedin())
     return out
 
 
 # ---------- orquestração ----------
+
+async def _upload_linkedin(st: httpx.AsyncClient, p: dict, prefix: str) -> tuple[list[str] | None, str | None]:
+    """Sobe a peça do LinkedIn. Devolve (URLs das imagens, URL do PDF); None = usa as imagens do feed."""
+    c = p["content"]
+    if li := c["_render"].get("linkedin"):
+        # Peça própria do LinkedIn ([linkedin] no brand.toml): documento, imagem única ou só texto
+        urls = [await upload(st, j, f"{prefix}/linkedin/{j.name}") for j in (to_jpeg(Path(f), None) for f in li["images"])]
+        pdf_url = None
+        if cfg.publisher == "buffer" and li.get("pdf") and Path(li["pdf"]).exists():
+            pdf_url = await upload(st, Path(li["pdf"]), f"{prefix}/linkedin/linkedin.pdf")
+        return urls, pdf_url
+    if cfg.publisher != "buffer":
+        return None, None
+    feed = [Path(x) for x in c["_render"]["feed"]]
+    pdf_url = None
+    if cfg.linkedin_format == "document":
+        vector = c["_render"].get("pdf")
+        pdf = Path(vector) if vector and Path(vector).exists() else \
+            await make_pdf(feed, Path(p["render_dir"]) / f"{c['slug']}.pdf")
+        pdf_url = await upload(st, pdf, f"{prefix}/{pdf.name}")
+    # Se o LinkedIn recusar o PDF, as imagens vão na resolução máxima (2160 px)
+    return [await upload(st, j, f"{prefix}/linkedin/{j.name}") for j in (to_jpeg(f, None) for f in feed)], pdf_url
+
 
 async def publish(post_id: int, when: datetime, now: bool = False) -> dict:
     """Agenda (ou publica na hora, now=True) o post aprovado. Devolve um resumo para o Telegram."""
@@ -373,24 +456,7 @@ async def publish(post_id: int, when: datetime, now: bool = False) -> dict:
     async with httpx.AsyncClient(timeout=120) as st:
         feed_urls = [await upload(st, j, f"{prefix}/feed/{j.name}") for j in map(to_jpeg, feed)]
         story_urls = [await upload(st, j, f"{prefix}/storie/{j.name}") for j in map(to_jpeg, story)]
-        pdf_url = None
-        li_urls = None
-        li_render = c["_render"].get("linkedin")
-        if li_render and "linkedin" in cfg.networks:
-            # Peça própria do LinkedIn ([linkedin] no brand.toml): documento, imagem única ou só texto
-            li_urls = [await upload(st, j, f"{prefix}/linkedin/{j.name}")
-                       for j in (to_jpeg(Path(f), None) for f in li_render["images"])]
-            if cfg.publisher == "buffer" and li_render.get("pdf") and Path(li_render["pdf"]).exists():
-                pdf_url = await upload(st, Path(li_render["pdf"]), f"{prefix}/linkedin/linkedin.pdf")
-        else:
-            if cfg.publisher == "buffer" and cfg.linkedin_format == "document" and "linkedin" in cfg.networks:
-                vector = c["_render"].get("pdf")
-                pdf = Path(vector) if vector and Path(vector).exists() else \
-                    await make_pdf(feed, Path(p["render_dir"]) / f"{c['slug']}.pdf")
-                pdf_url = await upload(st, pdf, f"{prefix}/{pdf.name}")
-            # Se o LinkedIn recusar o PDF, as imagens vão na resolução máxima (2160 px)
-            if cfg.publisher == "buffer" and "linkedin" in cfg.networks:
-                li_urls = [await upload(st, j, f"{prefix}/linkedin/{j.name}") for j in (to_jpeg(f, None) for f in feed)]
+        li_urls, pdf_url = await _upload_linkedin(st, p, prefix) if "linkedin" in cfg.networks else (None, None)
         # Slide animado do Agent Vídeo: MP4 no lugar da imagem estática do carrossel do Instagram
         video = []
         for key in ("video", "cover_video"):  # slide animado (Agent Vídeo) e capa animada (Runway)
@@ -404,9 +470,13 @@ async def publish(post_id: int, when: datetime, now: bool = False) -> dict:
     else:
         posts = await publish_buffer(c, feed_urls, story_urls, pdf_url, when, now=now, li_urls=li_urls, video=video)
 
-    out = {"via": cfg.publisher, "when": when.isoformat(), "posts": posts, "stories": len(story_urls)}
+    out = {"via": cfg.publisher, "when": when.isoformat(), "now": now, "posts": posts,
+           "stories": len(story_urls)}
     db.update_post(post_id, status="published", metricool=out, published_at=db.now())
-    archive(post_id)
+    try:
+        archive(post_id)
+    except OSError as ex:  # já foi publicado: disco cheio não pode virar "falha" nem impedir a conferência
+        log.warning("cópia do post %s para o arquivo falhou: %s", post_id, ex)
     return out
 
 
@@ -414,6 +484,8 @@ async def publish(post_id: int, when: datetime, now: bool = False) -> dict:
 
 POSTS_Q = """query($i: PostsInput!) { posts(first: 100, input: $i) { edges { node {
   id status externalLink error { message } } } } }"""
+# Mais novos primeiro: sem isso, um canal com mais de 100 posts nunca devolve os recém-criados
+NEWEST = [{"field": "createdAt", "direction": "desc"}]
 
 
 def _labels(out: dict) -> list[dict]:
@@ -435,10 +507,14 @@ async def verify(post_id: int) -> list[dict]:
         orgs = (await _gql(bf, "{ account { organizations { id } } }"))["account"]["organizations"]
         found = {}
         for org in orgs:
-            d = await _gql(bf, POSTS_Q, {"i": {"organizationId": org["id"], "filter": {"channelIds": list(ch.values())}}})
+            d = await _gql(bf, POSTS_Q, {"i": {"organizationId": org["id"], "filter": {"channelIds": list(ch.values())},
+                                             "sort": NEWEST}})
             found |= {e["node"]["id"]: e["node"] for e in d["posts"]["edges"]}
     res = []
     for x in posts:
+        if x.get("error"):  # nem chegou a ser criada no Buffer
+            res.append({"label": x["label"], "id": None, "status": "error", "link": None, "error": x["error"]})
+            continue
         n = found.get(x.get("id"), {})
         res.append({"label": x["label"], "id": x.get("id"), "status": n.get("status", "desconhecido"),
                     "link": n.get("externalLink"), "error": (n.get("error") or {}).get("message")})
@@ -446,35 +522,40 @@ async def verify(post_id: int) -> list[dict]:
 
 
 async def retry_failed(post_id: int, labels: list[str]) -> list[dict]:
-    """Recria na hora (shareNow) as publicações que falharam, a partir das peças do post, em JPEG."""
+    """Recria as publicações que falharam, a partir das peças do post, em JPEG: no horário agendado, se ele
+    ainda não passou, ou na hora (shareNow)."""
     p = db.post(post_id)
     c = p["content"]
     out = p["metricool"]
+    labels = [x for x in labels if x in ("Instagram feed", "LinkedIn") or x.startswith("Story ")]
     feed = [to_jpeg(Path(x)) for x in c["_render"]["feed"]]
     story_all = [Path(x) for x in c["_render"]["story"]]
     story = [to_jpeg(story_all[i]) for i in story_indices(c, len(story_all))]
     prefix = f"{datetime.now():%Y%m%d%H%M}-{post_id:04d}-{c['slug']}-retry"
-    new = []
+    when = datetime.fromisoformat(out["when"]) if out.get("when") and not out.get("now") else None
+
+    def due(minutes: int = 0) -> datetime | None:
+        at = when + timedelta(minutes=minutes) if when else None
+        return at if at and at > datetime.now(timezone.utc) + timedelta(minutes=5) else None
+
+    new: list[dict] = []
     async with httpx.AsyncClient(timeout=120) as st, \
             httpx.AsyncClient(timeout=120, headers={"Authorization": f"Bearer {cfg.buffer_api_key}"}) as bf:
         ch = await buffer_channels(bf)
-        for label in labels:
+
+        async def again(label: str) -> dict:
             if label == "Instagram feed":
                 urls = [await upload(st, j, f"{prefix}/feed/{j.name}") for j in feed]
-                post = await _buffer_post(bf, ch["instagram"], c["caption_instagram"], [{"image": {"url": u}} for u in urls],
-                                          None, {"instagram": {"type": "post", "shouldShareToFeed": True}})
-            elif label.startswith("Story "):
-                j = story[int(label.split()[1]) - 1]
-                url = await upload(st, j, f"{prefix}/storie/{j.name}")
-                post = await _buffer_post(bf, ch["instagram"], "", [{"image": {"url": url}}], None,
-                                          {"instagram": {"type": "story", "shouldShareToFeed": False}})
-            elif label == "LinkedIn":
-                full = [to_jpeg(Path(x), None) for x in c["_render"]["feed"]]
-                urls = [await upload(st, j, f"{prefix}/linkedin/{j.name}") for j in full]
-                post = await _buffer_post(bf, ch["linkedin"], c["caption_linkedin"], [{"image": {"url": u}} for u in urls], None)
-            else:
-                continue
-            new.append({"label": label, **post})
+                return await _post_feed(bf, ch["instagram"], c, urls, due())
+            if label.startswith("Story "):
+                i = int(label.split()[1])
+                url = await upload(st, story[i - 1], f"{prefix}/storie/{story[i - 1].name}")
+                return await _post_story(bf, ch["instagram"], url, due(i))
+            urls, pdf_url = await _upload_linkedin(st, p, prefix)
+            return await _post_linkedin(bf, ch["linkedin"], c, urls, urls[0] if urls else None, pdf_url, due())
+
+        for label in labels:
+            await _add(new, label, again(label))
     # substitui as entradas que falharam pelas novas tentativas
     keep = [x for x in _labels(out) if x["label"] not in labels]
     out["posts"] = keep + new
@@ -489,6 +570,7 @@ def archive(post_id: int) -> Path:
     p = db.post(post_id)
     c = p["content"]
     dest = cfg.archive_dir / f"{datetime.now():%Y-%m-%d}-{c['slug']}"
+    dest.mkdir(parents=True, exist_ok=True)
     src = Path(p["render_dir"])
     for sub in ("feed", "storie", "linkedin"):
         if (src / sub).exists():

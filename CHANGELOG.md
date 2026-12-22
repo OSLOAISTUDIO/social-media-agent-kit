@@ -2,6 +2,39 @@
 
 Para atualizar uma instalação existente: [UPDATE.md](UPDATE.md) (em resumo, `./scripts/update.sh`).
 
+## 1.5.0 · 2026-12-22
+
+**Aprende com os resultados, aceita voz e foto, e cerca de 38 correções.** Inclui a 1.4.1.
+
+Novidades
+- **Aprende com o que rendeu**: guarda por dia as métricas dos posts no Buffer e, com 4 posts medidos, usa o que
+  funcionou (e o que não) na pesquisa de temas. Veja em `/resultados`.
+- **Mensagem de voz** em qualquer resposta ou pedido: o agente transcreve, mostra o que entendeu e segue.
+- **Foto sua na capa**: botão [Enviar foto] na prévia, ou mande a foto com um post em aprovação.
+- **Até 5 posts por semana**: se passar das vagas de `POST_SLOTS`, entram outros dias na mesma hora.
+  `/calendario` mostra os agendados e as vagas dos próximos 14 dias.
+- **`/cancelar`**: para a pesquisa ou criação em curso e a pergunta em aberto (publicação em curso não para).
+- **Runway**: "Trocar layout" avisa antes de gastar créditos de novo e oferece seguir com foto grátis.
+- **Aviso de versão nova** no Telegram, uma vez por versão, com o que mudou. `/status` mostra a versão instalada.
+- **Pergunta da semana recuperada** se o bot estava fora do ar no horário.
+- **Limpeza automática**: peças de posts encerrados há mais de 90 dias saem do volume e do Supabase
+  (`RETENTION_DAYS`; 0 desliga). Posts pendentes ou agendados e a cópia final (`ARCHIVE_DIR`) ficam.
+- Versões fixas das bibliotecas em `requirements.txt` e testes automáticos no GitHub do kit.
+
+Correções principais
+- Publicação: falha em uma parte não duplica o post, só o que faltou é refeito, no horário certo; dois posts não caem
+  na mesma vaga; clique duplo não publica duas vezes; a conferência acha posts em canais cheios.
+- Telegram: textos longos não são recusados; o erro devolve os botões; `/pendentes` mostra temas, posts e tweets; a
+  pergunta de segunda não é pulada; ajuste que falha não some com o post.
+- Criação: encurtar o texto mantém o layout; "Direcionar" mantém o pedido original; falha de foto, Runway, vídeo ou
+  de uma fonte de pesquisa não derruba o post.
+- Instalação: `update.sh --push` envia depois de um conflito resolvido; nomes de marca com aspas; `check_setup` mostra
+  todos os serviços.
+
+Depois de atualizar: nada obrigatório. Variáveis novas, todas opcionais: `RETENTION_DAYS` (90) e
+`OPENAI_TRANSCRIBE_MODEL` (`gpt-transcribe`). **Quer guardar as peças antigas no Supabase? Defina
+`RETENTION_DAYS=0` antes de atualizar**: a primeira limpeza roda às 4h30 do dia seguinte.
+
 ## 1.4.1 · 2026-12-22
 
 - Dockerfile instala `libatomic1`: sem ela, o build falha no `playwright install`.

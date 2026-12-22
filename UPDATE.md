@@ -35,6 +35,19 @@ zsh <(curl -fsSL https://raw.githubusercontent.com/OSLOAISTUDIO/social-media-age
 Conferir depois (nos logs da plataforma da empresa, ex.: `railway logs`) deve aparecer `Agent de social media no ar` e a linha do Revisor; no
 Telegram, `/status` e `/x`.
 
+### Se o GitHub recusar o envio
+
+Desde a 1.5 o kit traz `.github/workflows/tests.yml` (os testes só rodam no repositório do kit). Um login do GitHub
+sem a permissão `workflow` recusa esse arquivo. Libere e repita:
+
+```bash
+gh auth refresh -h github.com -s workflow
+./scripts/update.sh --push
+```
+
+Quem usa token pessoal (em `GH_TOKEN`, por exemplo): marque a permissão `workflow` nele em
+github.com/settings/tokens (token *fine-grained*: "Workflows", leitura e escrita).
+
 ### Se der conflito
 
 Conflito só acontece em arquivo do motor que a empresa também alterou. O script lista os arquivos.

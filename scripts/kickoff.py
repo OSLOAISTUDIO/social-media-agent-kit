@@ -2,16 +2,17 @@
 Uso: railway run --service agent python -m scripts.kickoff
 Os botões são tratados pelo bot que está no ar no Railway.
 """
+import html
 import json
 import urllib.request
 
 from agent.config import BRAND_NAME, cfg
 
-kb = {"inline_keyboard": [[{"text": "1 post", "callback_data": "n:1"}, {"text": "2 posts", "callback_data": "n:2"}],
+kb = {"inline_keyboard": [[{"text": str(n), "callback_data": f"n:{n}"} for n in range(1, 6)],
                           [{"text": "Nenhum esta semana", "callback_data": "n:0"}]]}
 body = {
     "chat_id": cfg.allowed_chat_ids[0],
-    "text": f"Bom dia. Começando a semana de conteúdo da {BRAND_NAME}\n<b>Quantos posts faço esta semana?</b>",
+    "text": f"Bom dia. Começando a semana de conteúdo da {html.escape(BRAND_NAME)}\n<b>Quantos posts faço esta semana?</b>",
     "parse_mode": "HTML",
     "reply_markup": kb,
 }

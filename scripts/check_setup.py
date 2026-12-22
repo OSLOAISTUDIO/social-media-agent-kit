@@ -11,12 +11,19 @@ from agent import publisher
 from agent.config import cfg
 
 
-async def main():
-    results = []
+def ok(name, good, detail=""):
+    print(f"{'✓' if good else '✗'} {name}{': ' + detail if detail else ''}", flush=True)
 
-    def ok(name, good, detail=""):
-        results.append(f"{'✓' if good else '✗'} {name}{': ' + detail if detail else ''}")
 
+async def step(name, check):
+    """Um serviço fora do ar ou sem configurar não pode impedir a conferência dos outros."""
+    try:
+        await check
+    except Exception as ex:
+        ok(name, False, f"{type(ex).__name__}: confira a variável e a conexão")  # sem a mensagem: pode trazer a chave
+
+
+async def services():
     async with httpx.AsyncClient(timeout=30) as c:
         # Telegram
         r = await c.get(f"https://api.telegram.org/bot{cfg.telegram_token}/getMe")
@@ -58,6 +65,12 @@ async def main():
         else:
             ok("Runway", True, "sem RUNWAY_API_KEY: todo post segue no free (opcional)")
 
+
+async def supabase():
+    if not (cfg.supabase_url and cfg.supabase_key):
+        ok("Supabase", False, "faltam SUPABASE_URL e SUPABASE_SERVICE_KEY")
+        return
+    async with httpx.AsyncClient(timeout=30) as c:
         # Supabase: cria o bucket público se não existir (--fix), sobe um arquivo de teste, lê e apaga
         sb = {"Authorization": f"Bearer {cfg.supabase_key}", "apikey": cfg.supabase_key}
         if "--fix" in sys.argv:
@@ -79,6 +92,8 @@ async def main():
         await c.request("DELETE", f"{cfg.supabase_url}/storage/v1/object/{cfg.supabase_bucket}/{key}",
                         headers={"Authorization": f"Bearer {cfg.supabase_key}"})
 
+
+async def buffer():
     # Buffer: canais
     async with httpx.AsyncClient(timeout=30, headers={"Authorization": f"Bearer {cfg.buffer_api_key}"}) as bf:
         try:
@@ -93,7 +108,11 @@ async def main():
         except Exception as e:
             ok("Buffer", False, str(e)[:160])
 
-    print("\n".join(results))
+
+async def main():
+    await step("Serviços", services())
+    await step("Supabase", supabase())
+    await step("Buffer", buffer())
 
 
 asyncio.run(main())

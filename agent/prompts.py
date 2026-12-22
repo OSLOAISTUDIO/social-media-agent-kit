@@ -91,7 +91,7 @@ RESEARCH = esc(SCOPE) + """
 
 Sinais coletados automaticamente (volume de menções e engajamento):
 {signals}
-""" + esc(REFERENCES_NOTE) + """
+""" + esc(REFERENCES_NOTE) + """{results}
 Temas já usados ou recusados recentemente (não repita nem proponha variação próxima):
 {history}
 
@@ -181,7 +181,7 @@ CONTENT = """Crie o post completo (carrossel + legendas) para o tema aprovado ab
        if CAPTION_RULES else "")
 
 
-EDITOR = """Você é o editor-chefe de conteúdo da """ + esc(BRAND_NAME) + """ Revise o post abaixo antes de ele ir para
+EDITOR = """Você é o editor-chefe de conteúdo da """ + esc(BRAND_NAME) + """. Revise o post abaixo antes de ele ir para
 aprovação humana. O padrão é ALTO: só aprove o que você publicaria no perfil da """ + esc(BRAND_NAME) + """ hoje.
 
 # Tema aprovado (com fontes)

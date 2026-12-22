@@ -12,7 +12,7 @@ from html import unescape
 import feedparser
 import httpx
 
-from . import apify, db, llm, prompts, references
+from . import apify, db, llm, metrics, prompts, references
 from .config import brand, cfg
 from .models import ResearchResult, TopicProposal
 
@@ -33,9 +33,8 @@ NEWS_QUERIES = {
     "Google News US": R.get("news_us", []),
 }
 
-# Temas separados por pesquisa: 4 a 5, para conter custo (web search + Apify).
-# 1 post na semana → 4 temas (1 proposto + 3 reservas); 2 posts → 5 (2 + 3 reservas).
-MIN_CANDIDATES, MAX_CANDIDATES = 4, 5
+# Temas separados por pesquisa: 3 reservas além dos pedidos, até 7, para conter custo (web search + Apify).
+MIN_CANDIDATES, MAX_CANDIDATES = 4, 7
 
 
 def candidates_for(slots: int) -> int:
@@ -79,7 +78,12 @@ async def _news(client: httpx.AsyncClient) -> list[str]:
 
 async def collect_signals() -> str:
     async with httpx.AsyncClient(timeout=20, follow_redirects=True, headers={"User-Agent": "agent-socialmedia/1.0"}) as c:
-        refs, hn, news, ap = await asyncio.gather(references.collect(), _hacker_news(c), _news(c), apify.collect())
+        found = await asyncio.gather(references.collect(), _hacker_news(c), _news(c), apify.collect(),
+                                     return_exceptions=True)
+    for r in found:
+        if isinstance(r, Exception):  # uma fonte com defeito não derruba a pesquisa
+            log.warning("fonte de sinais falhou: %s: %s", type(r).__name__, r)
+    refs, hn, news, ap = ([] if isinstance(r, BaseException) else r for r in found)
     return "\n".join([*refs, *ap, f"## Hacker News ({NEWS_DAYS} dias, por pontos)", *hn, "",
                       f"## Notícias ({NEWS_DAYS} dias)", *news])
 
@@ -232,8 +236,15 @@ def score(t: TopicProposal) -> float:
 REF_TEXT_MIN = 280  # pedido com link, vídeo ou texto longo colado = referência enviada pelo humano
 
 
+# Botão Direcionar em um pedido avulso: a direção entra depois do pedido original
+DIRECTION_MARK = "\n\nDirecionamento do humano (obrigatório): "
+# Pedido longo que não é texto de referência (áudio transcrito ou pedido afinado pelo Revisor)
+BRIEF_MARK = "(pedido) "
+
+
 def is_reference(request: str | None) -> bool:
-    return bool(request) and (bool(_urls(request)) or len(request) >= REF_TEXT_MIN)
+    return bool(request) and (bool(_urls(request)) or (
+        not request.startswith(BRIEF_MARK) and len(request.split(DIRECTION_MARK)[0]) >= REF_TEXT_MIN))
 
 
 async def research(n: int = MIN_CANDIDATES, direction: str | None = None,
@@ -247,7 +258,7 @@ async def research(n: int = MIN_CANDIDATES, direction: str | None = None,
     """
     if is_reference(request):
         links, unread = await read_links(request)
-        references = links + ("\n\nTEXTO ENVIADO PELO HUMANO:\n" + request if len(request) >= REF_TEXT_MIN else "")
+        references = links + ("\n\nTEXTO ENVIADO PELO HUMANO:\n" + request if len(request.split(DIRECTION_MARK)[0]) >= REF_TEXT_MIN else "")
         web_note = ("Alguns links não puderam ser lidos direto: use a busca na web SOMENTE para abrir esses "
                     "links, nunca para buscar outras fontes." if unread else "Não use busca na web.")
         prompt = prompts.RESEARCH_REFS.format(web_note=web_note, request=request,
@@ -268,6 +279,7 @@ async def research(n: int = MIN_CANDIDATES, direction: str | None = None,
         dir_text = ""
     prompt = prompts.RESEARCH.format(
         signals=signals, history="\n".join(db.recent_titles()) or "(nenhum)", direction=dir_text, n=n,
+        results="" if request else metrics.note(),
     )
     res = await llm.structured(prompts.base_instructions(), prompt, ResearchResult, web=True)
     res.candidates = res.candidates[:n]  # nunca mais do que o pedido

@@ -7,8 +7,9 @@
 #   ex.: ./scripts/new_brand.sh acme "ACME" "nutrição esportiva" "sports nutrition"
 set -e
 cd "$(dirname "$0")/.."
-SLUG="$1"; NOME="$2"; TEMA="$3"; TEMA_EN="$4"
+SLUG="${1:l}"; NOME="$2"; TEMA="$3"; TEMA_EN="$4"
 [[ -z "$SLUG" || -z "$NOME" ]] && { echo 'Uso: ./scripts/new_brand.sh <slug> "<Nome>" ["<tema-macro>"] ["<tema em inglês>"]'; exit 1; }
+[[ "$SLUG" =~ '^[a-z0-9][a-z0-9_-]*$' ]] || { echo "O slug só aceita letras sem acento, números, - e _ (ex.: minha-marca)."; exit 1; }
 [[ -e "brands/$SLUG" ]] && { echo "brands/$SLUG já existe"; exit 1; }
 
 if [[ -z "$TEMA" ]]; then
@@ -31,7 +32,7 @@ def toml_str(v: str) -> str:  # conteúdo de string TOML entre aspas
 
 for f in (d / "brand.toml", d / "knowledge" / "marca.md"):
     s = f.read_text(encoding="utf-8")
-    s = s.replace("__SLUG__", slug).replace("__NOME__", nome)
+    s = s.replace("__SLUG__", slug).replace("__NOME__", toml_str(nome) if f.suffix == ".toml" else nome)
     # tema em inglês: entra no lugar do marcador; sem ele, o marcador sai da lista
     if tema_en:
         s = s.replace("__TEMA_EN__", toml_str(tema_en))

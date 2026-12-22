@@ -3,7 +3,7 @@
 Cada chamada a um modelo soma os tokens reais devolvidos pela API no medidor ativo da tarefa
 (contextvar). Agentes: "openai" (pesquisa, escrita, imagens), "reviewer" (Revisor, Claude Sonnet) e
 "video" (Agent Vídeo, Claude Opus). Preços por 1M de tokens na tabela abaixo: OpenAI conferida em
-2026-10-07, Anthropic em 2026-10-11. A busca na web é estimada por chamada.
+2026-10-07, Anthropic em 2026-12-22. A busca na web é estimada por chamada.
 """
 from __future__ import annotations
 
@@ -17,7 +17,9 @@ PRICES = {
     "gpt-6.1-sol": (2.00, 0.10, 10.00),
     "gpt-6-astra": (10.00, 1.00, 50.00),
     "gpt-image-2": (8.00, 2.00, 30.00),
-    "claude-sonnet-5-5": (2.00, 0.20, 10.00),
+    "claude-sonnet-5-6": (2.00, 0.10, 10.00),
+    "claude-sonnet-5-5": (2.00, 0.10, 10.00),
+    "claude-opus-5-6": (4.00, 0.20, 20.00),
     "claude-opus-5-5": (4.00, 0.20, 20.00),
     "claude-haiku-5-5": (0.10, 0.01, 0.50),
 }
@@ -31,6 +33,8 @@ def _price(model: str) -> tuple[float, float, float]:
     for name, p in PRICES.items():
         if model.startswith(name):
             return p
+    if model.startswith("claude"):  # versão nova fora da tabela: preço da mesma família
+        return next((p for n, p in PRICES.items() if n.split("-")[1] in model), PRICES["claude-opus-5-6"])
     return PRICES["gpt-6-luna"]
 
 

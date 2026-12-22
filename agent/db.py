@@ -44,7 +44,7 @@ CREATE TABLE IF NOT EXISTS posts (
 CREATE TABLE IF NOT EXISTS chat_state (
   chat_id INTEGER PRIMARY KEY,
   awaiting TEXT,                        -- theme | direction | request | revision | schedule | caption |
-                                        -- tweet_dir | tweet_when | tweet_request | NULL
+                                        -- cover | tweet_dir | tweet_when | tweet_request | NULL
   ref_id INTEGER
 );
 CREATE TABLE IF NOT EXISTS costs (
@@ -69,6 +69,11 @@ CREATE TABLE IF NOT EXISTS tweets (
 CREATE TABLE IF NOT EXISTS settings (
   key TEXT PRIMARY KEY,                 -- ex.: x_mode, x_tweets_per_week (mudados pelo /x)
   value TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS metrics (
+  post_id INTEGER PRIMARY KEY,
+  data TEXT NOT NULL,                   -- JSON: {rede: {métrica: valor}} (agent/metrics.py)
+  updated_at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS chat_alias (
   old_id INTEGER PRIMARY KEY,           -- grupo comum autorizado no .env
@@ -200,6 +205,11 @@ def recent_photos(limit: int = 6) -> list[str]:
     for r in rows("SELECT photos FROM posts ORDER BY id DESC LIMIT ?", limit):
         out += json.loads(r["photos"] or "[]")
     return out
+
+
+def save_metrics(post_id: int, data: dict) -> None:
+    execute("INSERT OR REPLACE INTO metrics (post_id, data, updated_at) VALUES (?,?,?)",
+            post_id, json.dumps(data, ensure_ascii=False), now())
 
 
 def week_published_count(week_id: int) -> int:

@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from typing import Literal
 
 from pydantic import BaseModel, Field
@@ -31,7 +32,9 @@ def active() -> bool:
 
 
 def label() -> str:
-    return f"Revisor ({cfg.reviewer_model.replace('claude-', 'Claude ').replace('-5-5', ' 5.5').replace('sonnet', 'Sonnet').replace('opus', 'Opus')})"
+    m = re.match(r"claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?(?:-|$)", cfg.reviewer_model)
+    name = f"Claude {m[1].capitalize()} {'.'.join(x for x in m.groups()[1:] if x)}" if m else cfg.reviewer_model
+    return f"Revisor ({name})"
 
 
 # ---------------- esquemas ----------------

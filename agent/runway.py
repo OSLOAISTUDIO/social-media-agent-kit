@@ -46,14 +46,21 @@ def _headers() -> dict:
 async def _run(path: str, body: dict, timeout_s: int = 600) -> tuple[list[str], int]:
     """Cria a tarefa e espera terminar. Devolve (URLs de saída, créditos)."""
     async with httpx.AsyncClient(timeout=60, headers=_headers()) as http:
-        r = await http.post(f"{API}/{path}", json=body)
+        try:
+            r = await http.post(f"{API}/{path}", json=body)
+        except httpx.HTTPError as ex:
+            raise RunwayError(f"{path}: sem conexão ({ex or type(ex).__name__})") from ex
         if r.status_code >= 400:
             raise RunwayError(f"{path}: {r.status_code} {r.text[:300]}")
         task = r.json()
         credits = int((task.get("estimatedCost") or {}).get("credits") or 0)
         for _ in range(timeout_s // 5):
             await asyncio.sleep(POLL_S)
-            t = (await http.get(f"{API}/tasks/{task['id']}")).json()
+            try:
+                t = (await http.get(f"{API}/tasks/{task['id']}")).json()
+            except (httpx.HTTPError, ValueError) as ex:  # oscilação: a tarefa (já paga) segue rodando
+                log.warning("consulta da tarefa do Runway falhou, tentando de novo: %s", ex)
+                continue
             status = t.get("status")
             if status == "SUCCEEDED":
                 costs.record_usd("runway", credits * USD_PER_CREDIT)
@@ -66,8 +73,11 @@ async def _run(path: str, body: dict, timeout_s: int = 600) -> tuple[list[str], 
 async def _download(url: str, out: Path) -> Path:
     out.parent.mkdir(parents=True, exist_ok=True)
     async with httpx.AsyncClient(timeout=180, follow_redirects=True) as http:
-        r = await http.get(url)
-        r.raise_for_status()
+        try:
+            r = await http.get(url)
+            r.raise_for_status()
+        except httpx.HTTPError as ex:
+            raise RunwayError(f"download falhou ({ex or type(ex).__name__})") from ex
         out.write_bytes(r.content)
     return out
 
@@ -101,6 +111,8 @@ async def image(content: dict, out: Path, variation: str = "Opening shot") -> tu
     try:
         up, cr2 = await _run("image_upscale", {"model": "magnific_precision_upscaler_v2", "imageUri": _data_uri(raw),
                                                "scaleFactor": 2, "flavor": "photo"})
+        if not up:
+            raise RunwayError("image_upscale sem imagem na saída")
         return await _download(up[0], out), cr + cr2
     except RunwayError as ex:  # sem upscale a foto ainda serve (fica menos nítida no 2×)
         log.warning("upscale do Runway falhou, segue com a foto original: %s", ex)

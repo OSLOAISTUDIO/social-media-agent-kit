@@ -21,7 +21,7 @@ tone = '''PENDENTE (ver o exemplo em brands/exemplo)'''
 cover_example = "PENDENTE"
 style_rules = "PENDENTE"
 rules = [
-  'Nome da marca sempre "__NOME__".',
+  "Nome da marca sempre '__NOME__'.",
   "Nunca cite cliente, contrato, valor ou métrica interna que não seja pública.",
 ]
 

@@ -44,6 +44,8 @@ class Config:
     model: str = _env("OPENAI_MODEL", "gpt-6-luna")
     model_fast: str = _env("OPENAI_MODEL_FAST", "gpt-6-luna")
     reasoning_effort: str = _env("OPENAI_REASONING_EFFORT", "medium")
+    # Mensagens de voz no Telegram
+    transcribe_model: str = _env("OPENAI_TRANSCRIBE_MODEL", "gpt-transcribe")
     # Escrita e revisão editorial do post: mais raciocínio para entregar em alta qualidade
     content_reasoning_effort: str = _env("OPENAI_CONTENT_REASONING_EFFORT", "high")
     image_model: str = _env("OPENAI_IMAGE_MODEL", "gpt-image-2")
@@ -107,15 +109,17 @@ class Config:
     timezone: str = _env("TIMEZONE", "America/Sao_Paulo")
     weekly_day: int = int(_env("WEEKLY_DAY", "0"))  # 0 = segunda
     weekly_time: str = _env("WEEKLY_TIME", "09:00")
+    # Peças de posts encerrados há mais dias do que isso saem do volume e do Supabase (0 = nunca apagar)
+    retention_days: int = int(_env("RETENTION_DAYS", "90"))
 
     # Marca e caminhos
     brand_slug: str = BRAND_SLUG
     brand_dir: Path = BRAND_DIR
     # Documentos da marca: KNOWLEDGE_ROOT sobrescreve a pasta knowledge/ do pacote
     knowledge_root: Path = Path(_env("KNOWLEDGE_ROOT")
-                                or str(BRAND_DIR / brand["knowledge"].get("root", "knowledge"))).expanduser()
-    data_dir: Path = Path(_env("DATA_DIR", f"~/.agent-socialmedia/{BRAND_SLUG}")).expanduser()
-    archive_dir: Path = Path(_env("ARCHIVE_DIR") or str(Path(_env("DATA_DIR", f"~/.agent-socialmedia/{BRAND_SLUG}")) / "_social")).expanduser()
+                                or str(BRAND_DIR / brand["knowledge"].get("root", "knowledge"))).expanduser().absolute()
+    data_dir: Path = Path(_env("DATA_DIR", f"~/.agent-socialmedia/{BRAND_SLUG}")).expanduser().absolute()
+    archive_dir: Path = Path(_env("ARCHIVE_DIR") or str(Path(_env("DATA_DIR", f"~/.agent-socialmedia/{BRAND_SLUG}")) / "_social")).expanduser().absolute()
 
     site_url: str = _env("SITE_URL") or brand["identity"]["site"]
     instagram_handle: str = _env("INSTAGRAM_HANDLE") or brand["identity"]["instagram"]

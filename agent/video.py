@@ -28,6 +28,7 @@ from .config import BRAND_NAME, cfg
 log = logging.getLogger(__name__)
 AGENT = "video"
 FPS = 30
+MAX_SLIDES = 10  # máximo de um carrossel no Instagram, contando o slide animado
 BOX = (888, 544)  # área da animação no feed (no stories ela ganha mais altura: use tamanhos relativos)
 
 
@@ -103,7 +104,7 @@ async def plan(content: dict, topic: dict, feedback: str | None = None) -> Video
         log.warning("agent vídeo indisponível: %s", ex)
         return None
     log.info("agent vídeo: needed=%s · %s", vp.needed, vp.reason)
-    if vp.needed and cfg.video_mode != "always" and not vp.html.strip():
+    if vp.needed and not vp.html.strip():
         return None
     return vp
 
@@ -145,6 +146,8 @@ def carry(new: dict, old: dict) -> dict:
     if not motion or any(s.get("layout") == "motion" for s in new.get("slides", [])):
         return new
     slides = list(new["slides"])
+    if len(slides) >= MAX_SLIDES:  # a reescrita encheu o carrossel: o animado sai
+        return new
     ill = next((i for i, s in enumerate(slides) if s.get("layout") == "illustration"), len(slides) - 2)
     slides.insert(min(ill + 1, len(slides) - 1), motion)
     new["slides"] = slides

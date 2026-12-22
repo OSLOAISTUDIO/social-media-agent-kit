@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+import unicodedata
 from pathlib import Path
 
 from . import db, illustration, layouts, llm, photos, prompts, reviewer, runway, video
@@ -38,6 +39,18 @@ def clean(content: dict) -> dict:
     return {k: v for k, v in video.strip(content).items() if not k.startswith("_")}
 
 
+def _banned(text: str) -> list[str]:
+    """Palavras a evitar presentes no texto, por início de palavra ('ia' não acusa 'dia')."""
+    low = text.lower()
+    return [w for w in BANNED if re.search(rf"(?<!\w){re.escape(w.lower())}", low)]
+
+
+def slugify(text: str) -> str:
+    """Só a-z, 0-9 e hífen: o slug vira nome de pasta e caminho no Supabase, que recusa acentos."""
+    s = unicodedata.normalize("NFKD", text or "").encode("ascii", "ignore").decode().lower()
+    return re.sub(r"[^a-z0-9]+", "-", s)[:60].strip("-") or "post"
+
+
 def _texts(content: dict) -> list[tuple[str, str]]:
     out = [("caption_instagram", content["caption_instagram"]), ("caption_linkedin", content["caption_linkedin"])]
     for i, s in enumerate(content["slides"], 1):
@@ -59,10 +72,7 @@ def language_violations(content: dict) -> list[str]:
         for rx, label in CHECKS:
             if m := rx.search(text):
                 found.append(f"- {where}: {label} em \"…{text[max(0, m.start() - 40): m.end() + 40]}…\"")
-        low = text.lower()
-        for w in BANNED:
-            if w in low:
-                found.append(f"- {where}: palavra a evitar '{w}'")
+        found += [f"- {where}: palavra a evitar '{w}'" for w in _banned(text)]
     return found
 
 
@@ -141,9 +151,10 @@ async def _render_checked(content: dict, pillar: str, photos, out_dir: Path) -> 
         if not result["overflow"] or attempt == 2:
             return content, result
         log.info("slides estourados: %s", result["overflow"])
-        content = await _ask(prompts.SHORTEN.format(
+        short = await _ask(prompts.SHORTEN.format(
             ids=", ".join(result["overflow"]), current=json.dumps(clean(content), ensure_ascii=False)), keep=content)
-        content = await _polish(content)
+        # o modelo só devolve texto: layout, fotos e demais metadados voltam para o próximo render
+        content = {**{k: v for k, v in content.items() if k.startswith("_")}, **await _polish(short)}
     return content, result
 
 
@@ -199,6 +210,10 @@ async def create(topic_id: int, media: str = "free") -> int:
 
 async def _with_video(content: dict, topic: dict, feedback: str | None = None) -> dict:
     """Agent Vídeo: decide se o carrossel ganha um slide animado (e escreve a animação)."""
+    if video.active() and len(video.strip(content)["slides"]) >= video.MAX_SLIDES:
+        content = video.strip(content)
+        content["_video"] = {"needed": False, "reason": f"o carrossel já tem {video.MAX_SLIDES} slides, o máximo do Instagram"}
+        return content
     vp = await video.plan(content, topic, feedback)
     if vp and vp.needed:
         return video.insert(content, vp)
@@ -242,23 +257,29 @@ async def _review_post(post_id: int, topic: dict) -> int:
 
 VIDEO_WORDS = re.compile(r"v[íi]deo|anima[çc]", re.I)
 LINKEDIN_WORDS = re.compile(r"linked\s?in", re.I)
-INSTAGRAM_WORDS = re.compile(r"instagram|carrossel|stor(y|ies)|capa|slide|legenda", re.I)
+LINKEDIN_START = re.compile(r"\s*(só\s+)?no linked\s?in\b", re.I)
+INSTAGRAM_WORDS = re.compile(r"instagram|carrossel|stor(y|ies)|legenda", re.I)
+SLIDE_WORDS = re.compile(r"capa|slide", re.I)  # ambíguas: a peça do LinkedIn também tem capa e páginas
 
 
 def linkedin_only(feedback: str) -> bool:
     """Pedido de ajuste só da peça do LinkedIn ("no LinkedIn, ..."), sem tocar no carrossel."""
     return bool(layouts.enabled("linkedin") and LINKEDIN_WORDS.search(feedback)
-                and not INSTAGRAM_WORDS.search(feedback))
+                and not INSTAGRAM_WORDS.search(feedback)
+                and (LINKEDIN_START.match(feedback) or not SLIDE_WORDS.search(feedback)))
 
 
 async def revise(post_id: int, feedback: str) -> int:
     old = db.post(post_id)
     t = db.topic(old["topic_id"])
-    db.update_post(post_id, status="changes", feedback=feedback)
-    if linkedin_only(feedback):  # só a peça do LinkedIn é refeita; carrossel, fotos e legendas ficam
-        c = {k: v for k, v in old["content"].items() if k not in ("_render", "_linkedin")}
-        return await _save(old["topic_id"], t["payload"]["pillar"], c, old["version"] + 1, photos=old["photos"],
-                           li_feedback=feedback)
+    li = layouts.of(old["content"], "linkedin")
+    if linkedin_only(feedback) and li and li["format"] != "text":
+        # só a peça do LinkedIn é refeita; carrossel, fotos e legendas ficam
+        c = {k: v for k, v in old["content"].items() if k != "_render"}
+        new_id = await _save(old["topic_id"], t["payload"]["pillar"], c, old["version"] + 1, photos=old["photos"],
+                             li_feedback=feedback)
+        db.update_post(post_id, status="changes", feedback=feedback)
+        return new_id
     about_video = bool(VIDEO_WORDS.search(feedback))
     content = await _ask(prompts.REVISION.format(
         feedback=feedback, topic=json.dumps(t["payload"], ensure_ascii=False),
@@ -272,6 +293,8 @@ async def revise(post_id: int, feedback: str) -> int:
     content = _carry(content, old["content"], keep_photos)
     new_id = await _save(old["topic_id"], t["payload"]["pillar"], content, old["version"] + 1,
                          photos=old["photos"] if keep_photos else None)
+    # só agora: se algo falhar antes, a versão anterior continua esperando aprovação
+    db.update_post(post_id, status="changes", feedback=feedback)
     return await _review_post(new_id, t["payload"])
 
 
@@ -324,6 +347,7 @@ async def new_captions(post_id: int, direction: str | None = None) -> None:
 
 async def _save(topic_id: int, pillar: str, content: dict, version: int, photos: list[str] | None = None,
                 tag: str = "", li_feedback: str | None = None) -> int:
+    slug = content["slug"] = slugify(content["slug"])
     out_dir = cfg.runs_dir / f"{topic_id:04d}-{content['slug']}" / f"v{version}{'-' + tag if tag else ''}"
     out_dir.mkdir(parents=True, exist_ok=True)
     if layouts.of(content, "instagram")["image"] == "none":
@@ -335,17 +359,22 @@ async def _save(topic_id: int, pillar: str, content: dict, version: int, photos:
     li_piece = None if li_feedback else content.get("_linkedin")
     meta = {k: content[k] for k in META if k in content}
     content, result = await _render_checked(content, pillar, pics, out_dir)
+    content["slug"] = slug  # a versão encurtada pode trazer outro
     # Slide animado: grava o MP4 a partir da peça renderizada (Instagram); o PNG é o pôster.
     mi = video.motion_index(content)
     if mi is not None:
-        mp4 = await video.record(out_dir / "pecas.html", f"slide-{mi + 1:02d}",
-                                 out_dir / "feed" / f"carrossel-{mi + 1:02d}.mp4",
-                                 int(content["slides"][mi].get("motion_seconds") or cfg.video_seconds))
+        try:
+            mp4 = await video.record(out_dir / "pecas.html", f"slide-{mi + 1:02d}",
+                                     out_dir / "feed" / f"carrossel-{mi + 1:02d}.mp4",
+                                     int(content["slides"][mi].get("motion_seconds") or cfg.video_seconds))
+        except Exception as ex:  # sem o MP4 o slide sai como imagem; o post não pode parar por isso
+            log.warning("gravação do slide animado falhou: %s", ex)
+            mp4 = None
         result["video"] = {"index": mi, "mp4": str(mp4)} if mp4 else None
     content.update(meta)
     if content.get("_media") == "runway" and pics[0] and layouts.of(content, "instagram")["image"] != "none":
         result["cover_video"] = await _runway_cover(content, pillar, pics, out_dir)
-    li = layouts.of(content, "linkedin")
+    li = layouts.of(content, "linkedin") if "linkedin" in cfg.networks else None
     if li:
         if li["format"] != "text":
             li_piece = li_piece or await write_linkedin(content, li, li_feedback)
@@ -374,7 +403,7 @@ async def _runway_cover(content: dict, pillar: str, pics, out_dir: Path) -> dict
         layer = await renderer.render_cover_layer(content, pillar, pics, out_dir / "cover-layer.png")
         mp4 = await runway.compose(raw, layer, out_dir / "feed" / "carrossel-01.mp4")
         return {"index": 0, "mp4": str(mp4)}
-    except runway.RunwayError as ex:
+    except Exception as ex:  # Runway, render ou ffmpeg: a capa animada é extra
         log.warning("Runway falhou na capa animada, capa sai como imagem: %s", ex)
         rw["error"] = str(ex)
         return None
@@ -386,13 +415,16 @@ def _li_problems(piece: dict) -> list[str]:
     found = []
     for where, text in texts:
         found += [f"- {where}: {label}" for rx, label in CHECKS if rx.search(text)]
-        found += [f"- {where}: palavra a evitar '{w}'" for w in BANNED if w in text.lower()]
+        found += [f"- {where}: palavra a evitar '{w}'" for w in _banned(text)]
     return found
 
 
 async def write_linkedin(content: dict, layout: dict, feedback: str | None = None) -> dict:
     """Peça própria do LinkedIn a partir do post (mesmo tema e fatos, outra forma). Guarda de linguagem: 1 rodada."""
     post = clean(content)
+    current = content.get("_linkedin") if feedback else None
+    if current:
+        feedback = f"{feedback}\n\nPeça atual (JSON), mude só o que a orientação pede:\n{json.dumps(current, ensure_ascii=False)}"
     base = prompts.LINKEDIN.format(
         format=prompts.LINKEDIN_FORMATS[layout["format"]] + prompts.LINKEDIN_CHART[bool(layout.get("chart"))],
         post=json.dumps({"slides": post["slides"], "caption_linkedin": post["caption_linkedin"]}, ensure_ascii=False),
@@ -419,18 +451,47 @@ async def _new_version(post_id: int, change, tag: str) -> int:
     return new_id
 
 
-async def switch_layout(post_id: int) -> int:
-    """Botão Trocar layout: próximo layout do rodízio do Instagram, sem reescrever o texto."""
+def next_layout(c: dict) -> dict | None:
+    """Layout do Instagram para onde o botão Trocar layout leva."""
+    return layouts.get("instagram", layouts.following("instagram", layouts.of(c, "instagram")["id"]))
+
+
+async def switch_layout(post_id: int, media: str | None = None) -> int:
+    """Botão Trocar layout: próximo layout do rodízio do Instagram, sem reescrever o texto.
+    media="free": tira o post do Runway, para a troca não gastar créditos."""
     async def change(c, _):
         cur = layouts.of(c, "instagram")["id"]
         nxt = layouts.following("instagram", cur)
         if not nxt or nxt == cur:
             return False
         c["_layout"] = {**(c.get("_layout") or {}), "instagram": nxt}
+        if media:
+            c["_media"] = media
         c.pop("_layout_note", None)
         c.pop("_photo", None)
         return None  # o novo layout busca as fotos dele
     return await _new_version(post_id, change, "layout")
+
+
+async def own_photo(post_id: int, path: Path) -> int | None:
+    """Foto enviada pelo humano na capa. Layout sem foto: vai o próximo do rodízio que usa. None = nenhum usa."""
+    old = db.post(post_id)
+    lay = layouts.of(old["content"], "instagram")["id"]
+    if layouts.get("instagram", lay)["image"] == "none":
+        lay = layouts.without_photo("instagram", lay, photo=True)
+        if not lay:
+            return None
+    cta = old["photos"][1] if len(old["photos"]) > 1 else str(path)
+
+    async def change(c, _):
+        c["_layout"] = {**(c.get("_layout") or {}), "instagram": lay}
+        c["_media"] = "free"  # a foto enviada não vai para o Runway (não anima nem gasta créditos)
+        c.pop("_layout_note", None)
+        info = c.get("_photo") or {}
+        mine = {"slot": "capa", "source": "Telegram", "author": "enviada por você", "author_url": "", "page_url": ""}
+        c["_photo"] = {**info, "credits": [mine] + [x for x in info.get("credits", []) if x["slot"] != "capa"]}
+        return [str(path), cta]
+    return await _new_version(post_id, change, "foto")
 
 
 async def other_photo(post_id: int) -> int | None:

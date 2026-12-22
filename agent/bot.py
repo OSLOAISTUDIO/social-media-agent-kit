@@ -8,6 +8,9 @@ Callbacks (botões):
   pub:<post>:now|slot  publicar agora / no próximo horário sugerido
   when:<post>          escolher dia e horário (texto livre)   at:<post>:<epoch>  confirmar agendamento
   cp:<post>            outra legenda         cd:<post>    direcionar a legenda
+  lay:<post>[:rw|free] trocar layout (post do Runway: confirma antes de gastar créditos)
+  ph:<post>            outra foto            up:<post>    enviar uma foto para a capa
+  cv:<post>:<msg>      usar na capa a foto já enviada     bk:<post>  voltar aos botões do post
   tw:<tweet>:ok|new|dir|no   aprovar / outro tweet / direcionar / descartar
   twp:<tweet>:now|slot postar o tweet agora / no próximo horário do X     tww:<tweet>  escolher horário
   twat:<tweet>:<epoch> confirmar agendamento do tweet              twr:<tweet>  tentar de novo
@@ -17,7 +20,10 @@ from __future__ import annotations
 
 import asyncio
 import html
+import io
+import json
 import logging
+import re
 import traceback
 import uuid
 from datetime import date, datetime, time, timedelta
@@ -29,8 +35,8 @@ from telegram.constants import ParseMode
 from telegram.error import BadRequest, NetworkError, RetryAfter, TimedOut
 from telegram.ext import Application, CallbackQueryHandler, CommandHandler, ContextTypes, MessageHandler, filters
 
-from . import (claude, content, costs, db, layouts, llm, photos, prompts, publisher, research, reviewer, runway, video,
-               watchdog, xarm)
+from . import (claude, cleanup, content, costs, db, layouts, llm, metrics, photos, prompts, publisher, research, reviewer,
+               runway, updates, video, watchdog, xarm)
 from .config import BRAND_NAME, brand, cfg
 from .models import Intent, ScheduleParse
 
@@ -51,14 +57,18 @@ HELP = (
     "/novopost &lt;assunto&gt;  pede um post avulso\n"
     "/pesquisar &lt;foco&gt;  refaz a pesquisa da semana com um direcionamento\n"
     "/status  situação da semana e custo\n"
-    "/pendentes  reenvia posts esperando aprovação\n"
+    "/pendentes  reenvia temas, posts e tweets esperando você\n"
+    "/calendario  o que está agendado e as vagas livres nas próximas duas semanas\n"
+    "/resultados  quais posts renderam mais (eu uso isso para escolher os próximos temas)\n"
+    "/cancelar  para o que estou fazendo ou a pergunta que ficou aberta\n"
     "/verificar  confere se o último post saiu em todas as redes\n"
     "/x  frente X (Twitter): ligar, desligar, só X, tweets por semana, linguagem e tom\n"
     "/tweet &lt;assunto&gt;  pede um tweet de opinião\n\n"
     "Antes de chegar a você, cada etapa passa pelo Revisor (Claude), e posts que ganham com movimento "
     "recebem um slide animado do Agent Vídeo.\n\n"
     "Também pode escrever livremente (\"faz um post sobre X\") ou mandar um link, vídeo do YouTube ou texto "
-    "de referência: nesse caso eu uso só o que você mandou."
+    "de referência: nesse caso eu uso só o que você mandou. Mensagem de voz também vale, em qualquer resposta. "
+    "Para usar uma foto sua na capa, mande a foto (de preferência como arquivo) quando o post estiver em aprovação."
 )
 
 
@@ -101,6 +111,8 @@ async def retry(call, attempts: int = 3):
             return await call()
         except RetryAfter as ex:
             await asyncio.sleep(float(getattr(ex, "retry_after", 5)) + 1)
+        except BadRequest:  # herda de NetworkError, mas é mensagem recusada: repetir não adianta
+            raise
         except (TimedOut, NetworkError):
             if i == attempts - 1:
                 raise
@@ -108,9 +120,33 @@ async def retry(call, attempts: int = 3):
     return await call()
 
 
+def chunks(text: str, limit: int = 4000) -> list[str]:
+    """Divide o texto nas quebras de linha (cada linha abre e fecha as próprias tags HTML): cortar no meio de
+    uma tag faz o Telegram recusar a mensagem inteira."""
+    lines: list[str] = []
+    for line in text.split("\n"):
+        if len(line) <= limit:
+            lines.append(line)
+        else:  # linha maior que uma mensagem: sai em partes, sem formatação
+            plain = html.unescape(re.sub(r"<[^>]+>", "", line))
+            lines += [e(plain[k:k + limit // 2]) for k in range(0, len(plain), limit // 2)]
+    out = [lines[0]]
+    for line in lines[1:]:
+        if len(out[-1]) + 1 + len(line) <= limit:
+            out[-1] += "\n" + line
+        else:
+            out.append(line)
+    return [c for c in out if c.strip()]
+
+
 async def say(ctx: ContextTypes.DEFAULT_TYPE, chat_id: int, text: str, kb: Kb | None = None):
-    return await retry(lambda: ctx.bot.send_message(chat_id, text[:4090], parse_mode=ParseMode.HTML, reply_markup=kb,
-                                                    disable_web_page_preview=True))
+    parts = chunks(text)
+    msg = None
+    for i, part in enumerate(parts, 1):  # os botões vão na última parte
+        msg = await retry(lambda: ctx.bot.send_message(chat_id, part, parse_mode=ParseMode.HTML,
+                                                       reply_markup=kb if i == len(parts) else None,
+                                                       disable_web_page_preview=True))
+    return msg
 
 
 async def ask(ctx: ContextTypes.DEFAULT_TYPE, chat_id: int, text: str, placeholder: str):
@@ -122,16 +158,51 @@ async def ask(ctx: ContextTypes.DEFAULT_TYPE, chat_id: int, text: str, placehold
     return await retry(lambda: ctx.bot.send_message(chat_id, text, parse_mode=ParseMode.HTML, reply_markup=markup))
 
 
-def background(ctx: ContextTypes.DEFAULT_TYPE, chat_id: int, coro, label: str):
-    """Roda tarefas longas (pesquisa, criação, publicação) sem travar o bot e reporta erros no chat."""
+TASKS: dict[asyncio.Task, tuple[int, str]] = {}  # tarefas que o /cancelar pode parar: (chat, o que é)
+CREATING = asyncio.Lock()  # um post por vez: o rodízio de layouts vê o anterior e o servidor não abre 5 navegadores
+BUSY: set[str] = set()  # "post:3", "topic:7"...: tarefas em andamento, para um segundo clique não repetir
+
+
+def background(ctx: ContextTypes.DEFAULT_TYPE, chat_id: int, coro, label: str, kb: Kb | None = None,
+               lock: str | None = None, cancel: bool = True):
+    """Roda tarefas longas (pesquisa, criação, publicação) sem travar o bot e reporta erros no chat.
+    kb: botões da mensagem clicada, que voltam junto com o erro. lock: impede a mesma tarefa em paralelo.
+    cancel=False: publicação em curso, que o /cancelar não interrompe (ficaria pela metade)."""
+    if lock and lock in BUSY:
+        coro.close()
+        ctx.application.create_task(say(ctx, chat_id, "Já estou cuidando disso. Aviso aqui quando terminar."))
+        return
+    if lock:
+        BUSY.add(lock)
+
     async def runner():
         try:
             await coro
+        except asyncio.CancelledError:
+            log.info("%s: cancelado pelo humano", label)
         except Exception as ex:
             log.error("%s falhou:\n%s", label, traceback.format_exc())
-            await say(ctx, chat_id, f"Não consegui concluir: {e(label)}.\n<code>{e(str(ex))[:600]}</code>\n"
-                                    "Pode tentar de novo pelo mesmo botão ou comando.")
-    ctx.application.create_task(runner())
+            await say(ctx, chat_id, f"Não consegui concluir: {e(label)}.\n<code>{e(str(ex)[:600])}</code>\n" +
+                      ("Tente de novo nos botões abaixo." if kb else
+                       "Tente de novo. O que ficou parado (temas, posts e tweets) volta com /pendentes."), kb)
+        finally:
+            BUSY.discard(lock)
+    task = ctx.application.create_task(runner())
+    if cancel:
+        TASKS[task] = (chat_id, label)
+        task.add_done_callback(lambda t: TASKS.pop(t, None))
+
+
+async def closed(ctx, chat_id: int, post_id: int) -> bool:
+    """True (e avisa) se o botão é de um post já publicado ou de uma versão antiga."""
+    p = db.post(post_id)
+    if p["status"] == "published":
+        await say(ctx, chat_id, "Esse post já foi publicado.")
+        return True
+    if db.row("SELECT id FROM posts WHERE topic_id = ? AND id > ?", p["topic_id"], post_id):
+        await say(ctx, chat_id, "Esse botão é de uma versão antiga do post. Use /pendentes para ver a atual.")
+        return True
+    return False
 
 
 def topic_text(t: dict, label: str) -> str:
@@ -185,6 +256,8 @@ def post_kb(post_id: int, c: dict | None = None) -> Kb:
         extra.append(Btn("🔁 Trocar layout", callback_data=f"lay:{post_id}"))
     if c and (c.get("_photo") or {}).get("pool"):
         extra.append(Btn("🖼 Outra foto", callback_data=f"ph:{post_id}"))
+    if any(layouts.get("instagram", x)["image"] != "none" for x in layouts.rotation("instagram")):
+        extra.append(Btn("📷 Enviar foto", callback_data=f"up:{post_id}"))
     return Kb(rows + ([extra] if extra else []))
 
 
@@ -214,19 +287,28 @@ async def ask_week(ctx: ContextTypes.DEFAULT_TYPE, chat_id: int | None = None):
                                 f"ao longo da semana (linguagem {e(xs['language'])}, tom {e(xs['tone'])}) e mando cada um "
                                 "para você aprovar. Mude em /x. Para um tweet agora: /tweet &lt;assunto&gt;.")
         return
-    w = db.get_or_create_week(week_start())
-    db.update_week(w["id"], status="asking")
-    kb = Kb([[Btn("1 post", callback_data="n:1"), Btn("2 posts", callback_data="n:2")],
+    kb = Kb([[Btn(str(n), callback_data=f"n:{n}") for n in range(1, 6)],
              [Btn("Nenhum esta semana", callback_data="n:0")]])
     # Ciclo semanal vai só para o chat principal (o primeiro de TELEGRAM_ALLOWED_CHAT_IDS, ex.: o grupo).
     xline = (f"\nFrente X ligada: {xs['per_week']} tweets na semana, em paralelo (mude em /x)."
              if xarm.mode() == "on" else "")
     await say(ctx, chat_id, f"Bom dia. Começando a semana de conteúdo da {e(BRAND_NAME)}{xline}\n"
                             "<b>Quantos posts faço esta semana?</b>", kb)
+    # depois do envio: se o Telegram falhar, a semana segue sem registro e a pergunta volta na próxima subida
+    db.update_week(db.get_or_create_week(week_start())["id"], status="asking")
 
 
 async def weekly_job(ctx: ContextTypes.DEFAULT_TYPE):
     await ask_week(ctx)
+
+
+def missed_week(now: datetime | None = None) -> bool:
+    """A pergunta desta semana já deveria ter saído e o bot estava fora do ar. Instalação nova não conta."""
+    now = now or datetime.now(TZ)
+    h, m = map(int, cfg.weekly_time.split(":"))
+    due = datetime.fromisoformat(week_start(now.date())).replace(hour=h, minute=m, tzinfo=TZ) + timedelta(days=cfg.weekly_day)
+    return bool(cfg.allowed_chat_ids and xarm.mode() != "only" and now >= due and db.row("SELECT id FROM weeks LIMIT 1")
+                and not db.row("SELECT id FROM weeks WHERE week_start = ?", week_start(now.date())))
 
 
 async def run_research(ctx, chat_id: int, *, week_id: int | None, slots: int, direction: str | None = None,
@@ -242,14 +324,21 @@ async def run_research(ctx, chat_id: int, *, week_id: int | None, slots: int, di
     meter = costs.Meter()
     costs.current.set(meter)  # vale só para esta tarefa
     brief = request or direction
+    if request:
+        request = request.removeprefix(research.BRIEF_MARK)
+    sent = request or direction
     # Revisor, etapa 0: afina o pedido antes de pesquisar (links e textos de referência seguem como vieram)
     if direction:
         direction = await reviewer.optimize_brief(direction, "direcionamento da pesquisa da semana")
-    if request and not research.is_reference(request):
+    if request and not research.is_reference(brief):
         request = await reviewer.optimize_brief(request, "pedido de post")
-    if (request or direction) != brief:
+    if (request or direction) != sent:
         await say(ctx, chat_id, f"{e(reviewer.label())} afinou o pedido: <i>{e((request or direction)[:400])}</i>")
+    if request and not research.is_reference(brief):  # afinado e mais longo, continua sendo um pedido
+        request = research.BRIEF_MARK + request
     res, refs = await research.research(n=research.candidates_for(slots), direction=direction, request=request)
+    if not res.candidates:
+        raise RuntimeError("a pesquisa não trouxe nenhum tema; tente de novo ou mude o foco")
     # Revisor, etapa 1: dentro do tema-macro? o que a pesquisa diz está nas fontes? (1 ajuste por tema)
     res, notes = await reviewer.screen_topics(res, refs)
     batch = f"{origin}-{uuid.uuid4().hex[:8]}"
@@ -373,6 +462,8 @@ async def send_approval(ctx, chat_id: int, post_id: int, failed: list[str] | Non
     t = db.topic(p["topic_id"])
     warn = c["_render"].get("overflow")
     note = f"\n⚠️ Slides com texto apertado: {', '.join(warn)}" if warn else ""
+    if (c["_render"].get("linkedin") or {}).get("overflow"):
+        note += "\n⚠️ Peça do LinkedIn com texto apertado: confira ou peça um ajuste começando com \"no LinkedIn\"."
     if failed:
         note += f"\n⚠️ Não chegou: {', '.join(dict.fromkeys(failed))}. Use /pendentes para reenviar a prévia."
     rv = c.get("_review")
@@ -464,10 +555,13 @@ async def parse_when(ctx, chat_id: int, post_id: int, text: str, kind: str = "po
 
 async def create_post(ctx, chat_id: int, topic_id: int, media: str = "free"):
     extra = " As fotos e a capa animada vêm do Runway (leva alguns minutos a mais)." if media == "runway" else ""
-    await say(ctx, chat_id, "Tema aprovado. Escrevendo o carrossel, stories e legendas." + extra)
-    meter = costs.Meter()
-    costs.current.set(meter)
-    post_id = await content.create(topic_id, media)
+    if CREATING.locked():
+        await say(ctx, chat_id, "Tema aprovado. Está na fila: começo assim que terminar o post anterior.")
+    async with CREATING:
+        await say(ctx, chat_id, "Tema aprovado. Escrevendo o carrossel, stories e legendas." + extra)
+        meter = costs.Meter()
+        costs.current.set(meter)
+        post_id = await content.create(topic_id, media)
     db.add_cost("post", post_id, meter.as_dict())
     await send_preview(ctx, chat_id, post_id)
 
@@ -481,12 +575,26 @@ async def revise_post(ctx, chat_id: int, post_id: int, feedback: str):
     await send_preview(ctx, chat_id, new_id)
 
 
-async def rerender(ctx, chat_id: int, post_id: int, what: str):
+async def use_photo(ctx, chat_id: int, post_id: int, path: Path):
+    """Foto enviada pelo humano: nova versão com ela na capa."""
+    await say(ctx, chat_id, "Colocando a sua foto na capa (mesmo texto).")
+    meter = costs.Meter()
+    costs.current.set(meter)
+    new_id = await content.own_photo(post_id, path)
+    if new_id is None:
+        await say(ctx, chat_id, "Nenhum layout do rodízio usa foto na capa. Para incluir um: ./run.sh layouts.",
+                  post_kb(post_id, db.post(post_id)["content"]))
+        return
+    db.add_cost("post", new_id, meter.as_dict())
+    await send_preview(ctx, chat_id, new_id)
+
+
+async def rerender(ctx, chat_id: int, post_id: int, what: str, media: str | None = None):
     """Trocar layout / Outra foto: nova versão com o mesmo texto."""
     meter = costs.Meter()
     costs.current.set(meter)
     if what == "layout":
-        new_id = await content.switch_layout(post_id)
+        new_id = await content.switch_layout(post_id, media)
     else:
         new_id = await content.other_photo(post_id)
     if new_id is None or new_id == post_id:
@@ -514,6 +622,7 @@ async def do_publish(ctx, chat_id: int, post_id: int, mode: str, when: datetime 
         return
     if cfg.publisher == "buffer":
         schedule_check(ctx.application.job_queue, chat_id, post_id, check_time(out, when, mode == "now"))
+    failed = [x for x in out["posts"] if x.get("error")]
     if mode == "now":
         resumo = f"Publicando agora pelo {via}"
     else:
@@ -522,9 +631,16 @@ async def do_publish(ctx, chat_id: int, post_id: int, mode: str, when: datetime 
     vid = " com a capa animada" if r.get("cover_video") else ""
     vid += (" e" if vid else " com") + " o slide animado em vídeo" if r.get("video") else ""
     li = " e o post do LinkedIn" if "linkedin" in cfg.networks else ""
-    await say(ctx, chat_id, f"Feito. {resumo}: carrossel no Instagram{vid}, {out['stories']} stories "
-                            f"(mesmos slides do feed){li} ({len(out['posts'])} publicações).\n"
-                            f"<b>Custo final do post</b>\n{cost_lines(post_cost(p))}")
+    if failed:  # o que já foi criado fica; só o resto precisa de nova tentativa
+        how = ("Tente de novo só o que faltou:" if cfg.publisher == "buffer" else
+               "No Metricool, agende à mão só o que faltou (o resto já está lá).")
+        await say(ctx, chat_id, f"⚠️ {resumo}, mas {len(failed)} de {len(out['posts'])} publicações não entraram:\n" +
+                  "\n".join(f"• {e(x['label'])}: {e(x['error'][:200])}" for x in failed) + f"\n{how}",
+                  retry_kb(post_id) if cfg.publisher == "buffer" else None)
+    else:
+        await say(ctx, chat_id, f"Feito. {resumo}: carrossel no Instagram{vid}, {out['stories']} stories "
+                                f"(mesmos slides do feed){li} ({len(out['posts'])} publicações).\n"
+                                f"<b>Custo final do post</b>\n{cost_lines(post_cost(p))}")
     t = db.topic(p["topic_id"])
     if t["week_id"]:
         w = db.row("SELECT * FROM weeks WHERE id = ?", t["week_id"])
@@ -577,10 +693,13 @@ def tweet_when_kb(tid: int) -> Kb:
                [Btn("📅 Escolher dia e horário", callback_data=f"tww:{tid}")]])
 
 
-async def make_tweet(ctx, chat_id: int, seed: dict, direction: str | None = None, avoid: str | None = None):
+async def make_tweet(ctx, chat_id: int, seed: dict, direction: str | None = None, avoid: str | None = None,
+                     replaces: int | None = None):
     meter = costs.Meter()
     costs.current.set(meter)
     tid = await xarm.write(seed, direction, avoid)
+    if replaces:  # só sai da fila quando o substituto existe
+        db.update_tweet(replaces, status="discarded")
     db.add_cost("tweet", tid, meter.as_dict())
     await say(ctx, chat_id, tweet_text(db.tweet(tid)), tweet_kb(tid))
 
@@ -597,10 +716,14 @@ async def do_publish_tweet(ctx, chat_id: int, tid: int, mode: str, when: datetim
         await say(ctx, chat_id, f"{e(str(ex))}\nComo prefere seguir?", tweet_when_kb(tid))
         return
     base = datetime.now(TZ) if mode == "now" else when
-    ctx.application.job_queue.run_once(tweet_check_job, when=base + timedelta(minutes=3),
-                                       data={"chat_id": chat_id, "tweet_id": tid, "attempt": 0}, name=f"tw-{tid}")
+    schedule_tweet_check(ctx.application.job_queue, chat_id, tid, base + timedelta(minutes=3))
     resumo = "Publicando agora no X" if mode == "now" else f"Tweet agendado no X para {fmt(when)}"
     await say(ctx, chat_id, f"Feito. {resumo} pelo Buffer.\n{cost_lines(db.cost_split('tweet', tid))}")
+
+
+def schedule_tweet_check(jq, chat_id: int, tid: int, at: datetime):
+    jq.run_once(tweet_check_job, when=max(at, datetime.now(TZ) + timedelta(seconds=30)),
+                data={"chat_id": chat_id, "tweet_id": tid, "attempt": 0}, name=f"tw-{tid}")
 
 
 async def tweet_check_job(context: ContextTypes.DEFAULT_TYPE):
@@ -611,6 +734,7 @@ async def tweet_check_job(context: ContextTypes.DEFAULT_TYPE):
         log.warning("conferência do tweet %s falhou: %s", d["tweet_id"], ex)
         r = {"status": "desconhecido"}
     if r["status"] == "sent":
+        db.update_tweet(d["tweet_id"], buffer={**db.tweet(d["tweet_id"])["buffer"], "verified": True})
         link = f" <a href=\"{e(r['link'])}\">ver</a>" if r.get("link") else ""
         await say(context, d["chat_id"], f"✅ Tweet publicado no X.{link}")
     elif r["status"] == "error":
@@ -632,7 +756,7 @@ async def x_daily_job(ctx: ContextTypes.DEFAULT_TYPE):
             await make_tweet(ctx, chat, xarm.seed_auto())
         except Exception as ex:
             log.error("tweet automático falhou:\n%s", traceback.format_exc())
-            await say(ctx, chat, f"Não consegui preparar o tweet do dia.\n<code>{e(str(ex))[:400]}</code>")
+            await say(ctx, chat, f"Não consegui preparar o tweet do dia.\n<code>{e(str(ex)[:400])}</code>")
             break
 
 
@@ -722,6 +846,11 @@ async def tweet_from_post(ctx, chat_id: int, post_id: int):
 
 # ---------------- conferência da publicação ----------------
 
+def retry_kb(post_id: int) -> Kb:
+    return Kb([[Btn("🔁 Tentar de novo o que falhou", callback_data=f"rp:{post_id}")],
+               [Btn("✖️ Esquecer", callback_data=f"fg:{post_id}")]])
+
+
 def check_time(out: dict, when: datetime, now: bool) -> datetime:
     """Alguns minutos depois do último item sair (stories saem 1 por minuto depois do carrossel)."""
     base = datetime.now(TZ) if now else when
@@ -750,8 +879,7 @@ async def report(ctx, chat_id: int, post_id: int, res: list[dict], final: bool):
     lines += links
     if stories_ok:
         lines.append(f"• Stories publicados: {stories_ok}")
-    kb = Kb([[Btn("🔁 Tentar de novo o que falhou", callback_data=f"rp:{post_id}")],
-             [Btn("✖️ Esquecer", callback_data=f"fg:{post_id}")]]) if failed else None
+    kb = retry_kb(post_id) if failed else None
     if final or failed or not pending:
         await say(ctx, chat_id, "\n".join(lines), kb)
     out = db.post(post_id)["metricool"]
@@ -787,18 +915,25 @@ async def check_job(context: ContextTypes.DEFAULT_TYPE):
 
 async def reschedule_checks(app: Application):
     """Ao subir, retoma a conferência de publicações ainda não confirmadas (jobs não sobrevivem a deploy)."""
-    if cfg.publisher != "buffer" or not cfg.allowed_chat_ids:
+    if not cfg.allowed_chat_ids:
         return
     chat = db.resolve_chat(cfg.allowed_chat_ids[0])
-    for r in db.rows("SELECT id FROM posts WHERE status = 'published' ORDER BY id DESC LIMIT 10"):
+    recent = datetime.now(TZ) - timedelta(hours=2)  # antes disso, já foi conferida antes do reinício
+    posts = db.rows("SELECT id FROM posts WHERE status = 'published' ORDER BY id DESC LIMIT 10")
+    for r in posts if cfg.publisher == "buffer" else []:
         out = db.post(r["id"])["metricool"]
         if not needs_check(out) or "when" not in out:
             continue
-        when = datetime.fromisoformat(out["when"])
-        at = check_time(out, when, False)
-        if at < datetime.now(TZ) - timedelta(hours=2):
-            continue  # conferência antiga: já foi feita antes do reinício (use /verificar se precisar)
-        schedule_check(app.job_queue, chat, r["id"], at)
+        at = check_time(out, datetime.fromisoformat(out["when"]), False)
+        if at >= recent:
+            schedule_check(app.job_queue, chat, r["id"], at)
+    for r in db.rows("SELECT id FROM tweets WHERE status = 'published' ORDER BY id DESC LIMIT 20"):
+        out = db.tweet(r["id"])["buffer"]
+        if out.get("verified") or "when" not in out:
+            continue
+        at = datetime.fromisoformat(out["when"]) + timedelta(minutes=3)
+        if at >= recent:
+            schedule_tweet_check(app.job_queue, chat, r["id"], at)
 
 
 async def verify_now(ctx, chat_id: int, post_id: int):
@@ -812,9 +947,17 @@ async def retry_publish(ctx, chat_id: int, post_id: int):
         await say(ctx, chat_id, "Nada falhou nesta publicação.")
         return
     await say(ctx, chat_id, f"Tentando de novo: {e(', '.join(labels))}.")
-    await publisher.retry_failed(post_id, labels)
-    schedule_check(ctx.application.job_queue, chat_id, post_id, datetime.now(TZ) + timedelta(minutes=3))
-    await say(ctx, chat_id, "Reenviado ao Buffer. Confiro em alguns minutos e aviso aqui.")
+    failed = [x for x in await publisher.retry_failed(post_id, labels) if x.get("error")]
+    out = db.post(post_id)["metricool"]
+    at = datetime.now(TZ) + timedelta(minutes=3)
+    if out.get("when") and not out.get("now"):  # ainda agendado: confere depois do horário
+        at = max(at, check_time(out, datetime.fromisoformat(out["when"]), False))
+    schedule_check(ctx.application.job_queue, chat_id, post_id, at)
+    if failed:
+        await say(ctx, chat_id, "Ainda não entrou no Buffer:\n" + "\n".join(
+            f"• {e(x['label'])}: {e(x['error'][:200])}" for x in failed), retry_kb(post_id))
+        return
+    await say(ctx, chat_id, "Reenviado ao Buffer. Confiro depois que sair e aviso aqui.")
 
 
 # ---------------- handlers ----------------
@@ -869,25 +1012,130 @@ async def cmd_pesquisar(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
 
 
 async def cmd_pendentes(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
-    """Reenvia prévia e botões de posts esperando aprovação ou horário (ex.: se uma mensagem se perdeu)."""
+    """Reenvia, com os botões, tudo que espera resposta: temas, posts e tweets (ex.: se uma mensagem se perdeu)."""
     if not allowed(update):
         return
     chat_id = update.effective_chat.id
-    review = db.rows("SELECT id FROM posts p WHERE status = 'review' AND id = "
+    since = (datetime.now() - timedelta(days=7)).isoformat(timespec="seconds")
+    # 'changes' na última versão: o ajuste falhou no meio (versões até a 1.4 deixavam o post assim)
+    review = db.rows("SELECT id FROM posts p WHERE status IN ('review', 'changes') AND id = "
                      "(SELECT MAX(id) FROM posts WHERE topic_id = p.topic_id) ORDER BY id")
-    approved = db.rows("SELECT id FROM posts WHERE status = 'approved' ORDER BY id")
-    if not review and not approved:
-        await say(ctx, chat_id, "Nenhum post pendente.")
+    approved = db.rows("SELECT id FROM posts p WHERE status = 'approved' AND id = "
+                       "(SELECT MAX(id) FROM posts WHERE topic_id = p.topic_id) ORDER BY id")
+    # Temas da última semana sem resposta, ou aprovados cuja criação não terminou
+    topics = db.rows("SELECT id, status FROM topics t WHERE status IN ('proposed', 'approved') AND created_at >= ? "
+                     "AND NOT EXISTS (SELECT 1 FROM posts WHERE topic_id = t.id) ORDER BY id", since)
+    tweets = db.rows("SELECT id, status FROM tweets WHERE status IN ('review', 'approved') AND created_at >= ? "
+                     "ORDER BY id", since)
+    working = [x for x in BUSY if not x.startswith("tweet-of:")]
+    review, approved = ([r for r in rs if f"post:{r['id']}" not in BUSY] for rs in (review, approved))
+    topics = [t for t in topics if f"topic:{t['id']}" not in BUSY]
+    tweets = [t for t in tweets if f"tweet:{t['id']}" not in BUSY]
+    if working:
+        await say(ctx, chat_id, f"Em andamento agora: {len(working)}. Aviso quando terminar.")
+    if not (review or approved or topics or tweets):
+        if not working:
+            await say(ctx, chat_id, "Nada pendente.")
         return
+    for t in topics:
+        label = "Tema para aprovação" if t["status"] == "proposed" else "Tema aprovado, falta criar o post"
+        await say(ctx, chat_id, topic_text(db.topic(t["id"]), label), topic_kb(t["id"]))
     for r in review:
         background(ctx, chat_id, send_preview(ctx, chat_id, r["id"]), "reenviar a prévia")
     for r in approved:
         await ask_when(ctx, chat_id, r["id"])
+    for t in tweets:
+        tw = db.tweet(t["id"])
+        await say(ctx, chat_id, tweet_text(tw) if t["status"] == "review" else
+                  f"Tweet aprovado, falta o horário:\n\n{e(tw['text'])}",
+                  tweet_kb(t["id"]) if t["status"] == "review" else tweet_when_kb(t["id"]))
+
+
+async def cmd_cancelar(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    """Para as tarefas deste chat e esquece a pergunta em aberto. Publicação em curso segue até o fim."""
+    if not allowed(update):
+        return
+    chat_id = update.effective_chat.id
+    waiting = db.awaiting(chat_id)[0]
+    db.set_awaiting(chat_id, None)
+    stopped = [(t, label) for t, (chat, label) in TASKS.items() if chat == chat_id]
+    for t, _ in stopped:
+        t.cancel()
+    lines = [f"Cancelado: {e(label)}." for _, label in stopped]
+    if waiting:
+        lines.append("Não estou mais esperando a sua resposta.")
+    if stopped:
+        lines.append("O que já foi gasto com IA até aqui não volta. Temas e posts parados: /pendentes.")
+    await say(ctx, chat_id, "\n".join(lines) or "Nada para cancelar. Para cancelar um post já agendado, apague-o no "
+                                                "Buffer ou no Metricool.")
+
+
+async def cmd_calendario(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    """Agendados e vagas livres dos próximos 14 dias, e quantos itens esperam aprovação."""
+    if not allowed(update):
+        return
+    now = datetime.now(TZ)
+    end = now + timedelta(days=14)
+    items: list[tuple[datetime, str]] = []
+    for r in db.rows("SELECT t.title, p.metricool AS reg FROM posts p JOIN topics t ON t.id = p.topic_id "
+                     "WHERE p.status = 'published' ORDER BY p.id DESC LIMIT 60"):
+        items.append((json.loads(r["reg"] or "{}").get("when"), f"📌 {e(r['title'])}"))
+    for r in db.rows("SELECT text, buffer AS reg FROM tweets WHERE status = 'published' ORDER BY id DESC LIMIT 60"):
+        items.append((json.loads(r["reg"] or "{}").get("when"), f"🐦 {e(r['text'][:70])}"))
+    items = [(datetime.fromisoformat(w).astimezone(TZ), text) for w, text in items if w]
+    if xarm.mode() != "only":
+        slot = publisher.next_slot(now)
+        while slot <= end:
+            items.append((slot, "<i>vaga livre</i>"))
+            slot = publisher.next_slot(slot)
+    lines = ["<b>Calendário · próximos 14 dias</b>"]
+    lines += [f"{fmt(w)} · {text}" for w, text in sorted(items) if now <= w <= end] or ["Nada agendado."]
+    # só o mais novo de cada tema: as versões anteriores não contam
+    n = db.row("SELECT COUNT(*) AS n FROM posts p WHERE status IN ('review', 'approved') AND id = "
+               "(SELECT MAX(id) FROM posts WHERE topic_id = p.topic_id)")["n"]
+    if n:
+        lines.append(f"\nEsperando você: {n} post{'s' if n > 1 else ''}. Veja em /pendentes.")
+    await say(ctx, update.effective_chat.id, "\n".join(lines))
+
+
+async def send_results(ctx, chat_id: int):
+    try:
+        await metrics.sync()
+    except Exception as ex:  # Buffer fora: mostra os números já guardados
+        log.warning("métricas do Buffer: %s", ex)
+    rk = metrics.ranking()
+    if not rk:
+        await say(ctx, chat_id, "Ainda não há resultados: os números aparecem 3 dias depois de cada post sair.")
+        return
+    names = {"reactions": "curtidas", "comments": "comentários", "shares": "compart.", "reposts": "repostagens",
+             "saves": "salvos", "reach": "alcance", "impressions": "impressões"}
+    lines = ["<b>O que rendeu mais</b>", "<i>1,0× = a média da marca. Salvar, compartilhar e comentar pesam mais.</i>"]
+    for i, x in enumerate(rk[:10], 1):
+        score = f"{x['score']:.1f}".replace(".", ",")
+        lines.append(f"\n{i}. <b>{e(x['title'])}</b> · {score}×")
+        lines += [f"{net}: " + " · ".join(f"{int(v[k])} {name}" for k, name in names.items() if v.get(k))
+                  for net, v in x["numbers"].items() if any(v.get(k) for k in names)]
+    if len(rk) < metrics.MIN_POSTS:
+        lines.append(f"\nCom {metrics.MIN_POSTS} posts medidos, isso passa a orientar a pesquisa de temas.")
+    await say(ctx, chat_id, "\n".join(lines))
+
+
+async def cmd_resultados(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    if not allowed(update):
+        return
+    if cfg.publisher != "buffer":
+        await say(ctx, update.effective_chat.id, "Os resultados vêm do Buffer. No Metricool, veja no próprio painel.")
+        return
+    background(ctx, update.effective_chat.id, send_results(ctx, update.effective_chat.id), "buscar os resultados")
 
 
 async def cmd_verificar(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     """Confere agora, no Buffer, se o último post publicado saiu em todas as redes."""
     if not allowed(update):
+        return
+    if cfg.publisher != "buffer":
+        await say(ctx, update.effective_chat.id, "A conferência automática funciona só com o Buffer. "
+                                                 "No Metricool, confira no planejador.")
         return
     r = db.row("SELECT id FROM posts WHERE status = 'published' ORDER BY id DESC LIMIT 1")
     if not r:
@@ -901,7 +1149,7 @@ async def cmd_status(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         return
     w = db.get_or_create_week(week_start())
     ts = db.week_topics(w["id"])
-    lines = [f"<b>Semana de {w['week_start']}</b>", f"Posts pedidos: {w['n_posts'] or 'ainda não definido'}",
+    lines = [f"Versão {updates.INSTALLED}", f"<b>Semana de {w['week_start']}</b>", f"Posts pedidos: {w['n_posts'] or 'ainda não definido'}",
              f"Publicados/aprovados: {db.week_published_count(w['id'])}", f"Situação: {w['status']}",
              f"Custo na semana: {costs.split_line(db.split_since(w['week_start']))}"]
     if not cfg.anthropic_api_key:
@@ -939,7 +1187,21 @@ async def on_button(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     if kind == "xs":  # configurações do X: o cartão é atualizado no lugar
         await on_x_setting(update, ctx, args[0], args[1])
         return
+    kb = q.message.reply_markup if q.message else None  # volta junto com o aviso, se a tarefa falhar
     await q.edit_message_reply_markup(None)  # evita clique duplo
+    if kind in ("ok", "adj", "cp", "cd", "lay", "ph", "up", "cv", "bk", "pub", "when", "at"):
+        if f"post:{args[0]}" in BUSY:
+            await say(ctx, chat_id, "Já estou cuidando desse post. Aviso aqui quando terminar.")
+            return
+        if await closed(ctx, chat_id, int(args[0])):
+            return
+    if kind in ("ap", "md", "rj", "dr"):
+        if f"topic:{args[0]}" in BUSY or db.row("SELECT id FROM posts WHERE topic_id = ?", int(args[0])):
+            await say(ctx, chat_id, "Esse tema já virou post (ou está virando). Use /pendentes para ver a prévia.")
+            return
+    if kind in ("tw", "twp", "tww", "twat", "twr") and db.tweet(int(args[0]))["status"] in ("published", "discarded"):
+        await say(ctx, chat_id, "Esse tweet já foi enviado ou descartado.")
+        return
 
     if kind == "n":
         n = int(args[0])
@@ -965,7 +1227,7 @@ async def on_button(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         else:
             w = db.row("SELECT * FROM weeks WHERE id = ?", week_id)
             background(ctx, chat_id, run_research(ctx, chat_id, week_id=week_id, slots=max(w["n_posts"] or 1, 1),
-                                                  direction=w["direction"]), "pesquisar temas")
+                                                  direction=w["direction"]), "pesquisar temas", kb)
 
     elif kind == "ap":
         tid = int(args[0])
@@ -978,17 +1240,17 @@ async def on_button(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
                       Kb([[Btn("🎬 Gerar com Runway", callback_data=f"md:{tid}:runway"),
                            Btn("🆓 Seguir com o free", callback_data=f"md:{tid}:free")]]))
             return
-        background(ctx, chat_id, create_post(ctx, chat_id, tid), "criar o post")
+        background(ctx, chat_id, create_post(ctx, chat_id, tid), "criar o post", kb, f"topic:{tid}")
 
     elif kind == "md":
         media = "runway" if args[1] == "runway" else "free"
-        background(ctx, chat_id, create_post(ctx, chat_id, int(args[0]), media), "criar o post")
+        background(ctx, chat_id, create_post(ctx, chat_id, int(args[0]), media), "criar o post", kb, f"topic:{args[0]}")
 
     elif kind == "rj":
         t = db.topic(int(args[0]))
         db.set_topic_status(t["id"], "rejected")
         await say(ctx, chat_id, "Certo, buscando outra ideia.")
-        background(ctx, chat_id, propose_replacement(ctx, chat_id, t), "buscar outra ideia")
+        background(ctx, chat_id, propose_replacement(ctx, chat_id, t), "buscar outra ideia", kb)
 
     elif kind == "dr":
         db.set_awaiting(chat_id, "direction", int(args[0]))
@@ -1000,6 +1262,8 @@ async def on_button(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         db.set_awaiting(chat_id, "revision", int(args[0]))
         tip = (" Para mexer só na peça do LinkedIn, comece com \"no LinkedIn\"."
                if layouts.enabled("linkedin") and "linkedin" in cfg.networks else "")
+        if db.post(int(args[0]))["content"].get("_media") == "runway":
+            tip += " Pedir outra foto gera de novo no Runway e gasta créditos."
         await ask(ctx, chat_id, "O que ajusto? Pode falar de texto, slides específicos, dados, legenda ou foto." + tip,
                   "Ajustes no post")
 
@@ -1007,18 +1271,46 @@ async def on_button(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         db.update_post(int(args[0]), status="approved")
         await ask_when(ctx, chat_id, int(args[0]))
         if xarm.mode() == "on":
-            background(ctx, chat_id, tweet_from_post(ctx, chat_id, int(args[0])), "escrever o tweet do post")
+            background(ctx, chat_id, tweet_from_post(ctx, chat_id, int(args[0])), "escrever o tweet do post",
+                       lock=f"tweet-of:{args[0]}")
 
     elif kind == "cp":
-        background(ctx, chat_id, regen_captions(ctx, chat_id, int(args[0])), "escrever outra legenda")
+        background(ctx, chat_id, regen_captions(ctx, chat_id, int(args[0])), "escrever outra legenda", kb, f"post:{args[0]}")
 
     elif kind == "lay":
+        pid, c = int(args[0]), db.post(int(args[0]))["content"]
+        nxt = content.next_layout(c)
+        if len(args) == 1 and c.get("_media") == "runway" and nxt and nxt["image"] != "none":
+            spent = (c.get("_runway") or {}).get("credits")
+            await say(ctx, chat_id, f"O próximo layout ({e(nxt['name'])}) usa foto, e este post está no Runway: a troca gera "
+                                    "fotos e capa animada de novo e <b>gasta créditos</b>" +
+                                    (f" (até agora foram {spent})." if spent else "."),
+                      Kb([[Btn("🎬 Gerar de novo no Runway", callback_data=f"lay:{pid}:rw")],
+                          [Btn("🆓 Trocar com foto grátis", callback_data=f"lay:{pid}:free")],
+                          [Btn("↩️ Deixar como está", callback_data=f"bk:{pid}")]]))
+            return
         await say(ctx, chat_id, "Trocando o layout (mesmo texto).")
-        background(ctx, chat_id, rerender(ctx, chat_id, int(args[0]), "layout"), "trocar o layout")
+        background(ctx, chat_id, rerender(ctx, chat_id, pid, "layout", "free" if args[1:] == ["free"] else None),
+                   "trocar o layout", kb, f"post:{pid}")
+
+    elif kind == "bk":
+        await say(ctx, chat_id, "Certo, o post fica como está.", post_kb(int(args[0]), db.post(int(args[0]))["content"]))
+
+    elif kind == "up":
+        db.set_awaiting(chat_id, "cover", int(args[0]))
+        await ask(ctx, chat_id, "Mande a foto da capa. Como arquivo ela chega sem perder qualidade; JPG ou PNG, "
+                                "na vertical, com pelo menos 1080 px de largura.", "Anexe a foto")
+
+    elif kind == "cv":
+        path = photo_path(int(args[0]), args[1])
+        if not path.exists():
+            await say(ctx, chat_id, "Não achei mais essa foto. Mande de novo.")
+            return
+        background(ctx, chat_id, use_photo(ctx, chat_id, int(args[0]), path), "usar a sua foto", kb, f"post:{args[0]}")
 
     elif kind == "ph":
         await say(ctx, chat_id, "Trocando a foto da capa (mesmo texto).")
-        background(ctx, chat_id, rerender(ctx, chat_id, int(args[0]), "foto"), "trocar a foto")
+        background(ctx, chat_id, rerender(ctx, chat_id, int(args[0]), "foto"), "trocar a foto", kb, f"post:{args[0]}")
 
     elif kind == "cd":
         db.set_awaiting(chat_id, "caption", int(args[0]))
@@ -1032,9 +1324,9 @@ async def on_button(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
             db.update_tweet(tid, status="approved")
             await say(ctx, chat_id, "Tweet aprovado. <b>Posto agora ou agendo?</b>", tweet_when_kb(tid))
         elif action == "new":
-            db.update_tweet(tid, status="discarded")
-            seed = {**t["payload"].get("seed", {}), "text": t["payload"].get("seed", {}).get("text", "")}
-            background(ctx, chat_id, make_tweet(ctx, chat_id, seed, avoid=t["text"]), "escrever outro tweet")
+            seed = t["payload"].get("seed") or xarm.seed_auto()
+            background(ctx, chat_id, make_tweet(ctx, chat_id, seed, avoid=t["text"], replaces=tid),
+                       "escrever outro tweet", kb, f"tweet:{tid}")
         elif action == "dir":
             db.set_awaiting(chat_id, "tweet_dir", tid)
             await ask(ctx, chat_id, "Qual direção para o tweet? Ex.: \"mais ácido\", \"puxa para custo\", "
@@ -1044,7 +1336,8 @@ async def on_button(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
             await say(ctx, chat_id, "Tweet descartado.")
 
     elif kind == "twp":
-        background(ctx, chat_id, do_publish_tweet(ctx, chat_id, int(args[0]), args[1]), "publicar o tweet")
+        background(ctx, chat_id, do_publish_tweet(ctx, chat_id, int(args[0]), args[1]), "publicar o tweet", kb,
+                   f"tweet:{args[0]}", cancel=False)
 
     elif kind == "tww":
         db.set_awaiting(chat_id, "tweet_when", int(args[0]))
@@ -1052,11 +1345,12 @@ async def on_button(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
 
     elif kind == "twat":
         when = datetime.fromtimestamp(int(args[1]), TZ)
-        background(ctx, chat_id, do_publish_tweet(ctx, chat_id, int(args[0]), "at", when), "agendar o tweet")
+        background(ctx, chat_id, do_publish_tweet(ctx, chat_id, int(args[0]), "at", when), "agendar o tweet", kb,
+                   f"tweet:{args[0]}", cancel=False)
 
     elif kind == "twr":
-        db.update_tweet(int(args[0]), status="approved")
-        background(ctx, chat_id, do_publish_tweet(ctx, chat_id, int(args[0]), "now"), "publicar o tweet")
+        background(ctx, chat_id, do_publish_tweet(ctx, chat_id, int(args[0]), "now"), "publicar o tweet", kb,
+                   f"tweet:{args[0]}", cancel=False)
 
     elif kind == "when":
         db.set_awaiting(chat_id, "schedule", int(args[0]))
@@ -1064,7 +1358,8 @@ async def on_button(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
                   "Dia e horário")
 
     elif kind == "pub":
-        background(ctx, chat_id, do_publish(ctx, chat_id, int(args[0]), args[1]), "publicar")
+        background(ctx, chat_id, do_publish(ctx, chat_id, int(args[0]), args[1]), "publicar", kb,
+                   f"post:{args[0]}", cancel=False)
 
     elif kind == "fg":
         out = db.post(int(args[0]))["metricool"]
@@ -1073,61 +1368,153 @@ async def on_button(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         await say(ctx, chat_id, "Combinado, não vou mais avisar sobre esse post.")
 
     elif kind == "rp":
-        background(ctx, chat_id, retry_publish(ctx, chat_id, int(args[0])), "tentar publicar de novo")
+        background(ctx, chat_id, retry_publish(ctx, chat_id, int(args[0])), "tentar publicar de novo", kb,
+                   f"post:{args[0]}", cancel=False)
 
     elif kind == "at":
         when = datetime.fromtimestamp(int(args[1]), TZ)
-        background(ctx, chat_id, do_publish(ctx, chat_id, int(args[0]), "at", when), "agendar")
+        background(ctx, chat_id, do_publish(ctx, chat_id, int(args[0]), "at", when), "agendar", kb,
+                   f"post:{args[0]}", cancel=False)
+
+
+MAX_FILE = 20 * 1024 * 1024  # limite do Telegram para um bot baixar arquivo
+
+
+def for_me(update: Update, ctx, text: str) -> bool:
+    """Em grupo, só conversa com quem responde a uma mensagem do bot ou o menciona; o resto é ignorado."""
+    if update.effective_chat.type not in ("group", "supergroup"):
+        return True
+    reply = update.message.reply_to_message
+    to_bot = bool(reply and reply.from_user and reply.from_user.id == ctx.bot.id)
+    return to_bot or f"@{ctx.bot.username}".lower() in text.lower()
 
 
 async def on_text(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
-    if not allowed(update):
+    text = update.message.text.strip()
+    if allowed(update) and for_me(update, ctx, text):
+        await handle_text(ctx, update.effective_chat.id, text.replace(f"@{ctx.bot.username}", "").strip())
+
+
+async def on_voice(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    """Mensagem de voz ou áudio: transcreve, mostra o que entendeu e segue como se fosse texto."""
+    msg = update.message
+    if not allowed(update) or not for_me(update, ctx, msg.caption or ""):
+        return
+    chat_id, audio = update.effective_chat.id, msg.voice or msg.audio
+    if (audio.file_size or 0) > MAX_FILE:
+        await say(ctx, chat_id, "Esse áudio passa de 20 MB, o limite do Telegram. Mande em partes menores.")
+        return
+    name = getattr(audio, "file_name", None) or "voz.ogg"  # nota de voz é sempre OGG/Opus e vem sem nome
+    file = await retry(audio.get_file)
+    meter = costs.Meter()
+    costs.current.set(meter)
+    secs = audio.duration if isinstance(audio.duration, int) else int(audio.duration.total_seconds())
+    text = await llm.transcribe(bytes(await file.download_as_bytearray()), name, secs)
+    db.add_cost("voice", msg.message_id, meter.as_dict())
+    if not text:
+        await say(ctx, chat_id, "Não entendi o áudio. Pode repetir ou escrever?")
+        return
+    await say(ctx, chat_id, f"Entendi: <i>{e(text)}</i>")
+    await handle_text(ctx, chat_id, text, voice=True)
+
+
+def photo_path(post_id: int, msg_id: int | str) -> Path:
+    return Path(db.post(post_id)["render_dir"]) / "photos" / f"enviada-{msg_id}.jpg"
+
+
+async def on_photo(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    """Foto para a capa: do post que pediu ("Enviar foto") ou, sem pedido, do último em aprovação (confirma antes)."""
+    msg = update.message
+    if not allowed(update) or not for_me(update, ctx, msg.caption or ""):
         return
     chat_id = update.effective_chat.id
-    text = update.message.text.strip()
-    group = update.effective_chat.type in ("group", "supergroup")
-    if group:
-        # Em grupo, só conversa com quem responde a uma mensagem do bot ou o menciona;
-        # o resto da conversa do grupo é ignorado.
-        reply = update.message.reply_to_message
-        to_bot = bool(reply and reply.from_user and reply.from_user.id == ctx.bot.id)
-        mention = f"@{ctx.bot.username}".lower()
-        if not to_bot and mention not in text.lower():
-            return
-        text = text.replace(f"@{ctx.bot.username}", "").strip()
     awaiting, ref = db.awaiting(chat_id)
+    asked = awaiting == "cover"
+    if not asked:
+        r = db.row("SELECT id FROM posts p WHERE status = 'review' AND id = "
+                   "(SELECT MAX(id) FROM posts WHERE topic_id = p.topic_id) ORDER BY id DESC LIMIT 1")
+        if not r:
+            await say(ctx, chat_id, "Uso fotos na capa de um post em aprovação, e agora não há nenhum. "
+                                    "Peça o post com /novopost e mande a foto quando a prévia chegar.")
+            return
+        ref = r["id"]
+    elif await closed(ctx, chat_id, ref):
+        db.set_awaiting(chat_id, None)
+        return
+    src = msg.document or msg.photo[-1]
+    if (src.file_size or 0) > MAX_FILE:
+        await say(ctx, chat_id, "Essa foto passa de 20 MB, o limite do Telegram. Mande uma versão menor.")
+        return
+    from PIL import Image, ImageOps
+
+    data = bytes(await (await retry(src.get_file)).download_as_bytearray())
+    try:
+        img = ImageOps.exif_transpose(Image.open(io.BytesIO(data))).convert("RGB")
+    except Exception as ex:  # HEIC, arquivo corrompido ou grande demais para abrir
+        log.warning("foto enviada não abriu: %s", ex)
+        await say(ctx, chat_id, "Não consegui abrir essa imagem. Mande em JPG ou PNG.")
+        return
+    if min(img.size) < 600:
+        await say(ctx, chat_id, f"Essa foto é pequena demais para a capa ({img.width} × {img.height} px). Mande uma maior.")
+        return
+    path = photo_path(ref, msg.message_id)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    img.save(path, "JPEG", quality=95)
+    if min(img.size) < 1080:
+        await say(ctx, chat_id, f"A foto chegou com {img.width} × {img.height} px e pode perder nitidez na capa. "
+                                "Se tiver a original, mande como arquivo.")
+    if asked:
+        db.set_awaiting(chat_id, None)
+        background(ctx, chat_id, use_photo(ctx, chat_id, ref, path), "usar a sua foto",
+                   post_kb(ref, db.post(ref)["content"]), f"post:{ref}")
+        return
+    title = db.topic(db.post(ref)["topic_id"])["title"]
+    await say(ctx, chat_id, f"Uso esta foto na capa de <b>{e(title)}</b>?",
+              Kb([[Btn("✅ Usar na capa", callback_data=f"cv:{ref}:{msg.message_id}")]]))
+
+
+async def handle_text(ctx, chat_id: int, text: str, voice: bool = False):
+    awaiting, ref = db.awaiting(chat_id)
+    brief_of = lambda t: research.BRIEF_MARK + t if voice else t  # noqa: E731  áudio longo não é texto de referência
+    if awaiting == "cover":  # esperava a foto: o texto não a substitui
+        await say(ctx, chat_id, "Estou esperando a foto da capa. Para desistir, /cancelar.")
+        return
     db.set_awaiting(chat_id, None)
 
+    if awaiting in ("schedule", "revision", "caption") and await closed(ctx, chat_id, ref):
+        return
     if awaiting == "schedule":
         background(ctx, chat_id, parse_when(ctx, chat_id, ref, text), "entender o horário")
         return
     if awaiting == "revision":
-        background(ctx, chat_id, revise_post(ctx, chat_id, ref, text), "ajustar o post")
+        background(ctx, chat_id, revise_post(ctx, chat_id, ref, text), "ajustar o post", lock=f"post:{ref}")
         return
     if awaiting == "direction":
         old = db.topic(ref)
         db.set_topic_status(old["id"], "rejected")
-        if old["week_id"]:
-            db.update_week(old["week_id"], direction=text)
-        background(ctx, chat_id, run_research(ctx, chat_id, week_id=old["week_id"], slots=1, direction=text,
-                                              request=text if old["origin"] == "request" else None,
-                                              label_prefix="Nova ideia"), "pesquisar com o direcionamento")
+        if old["origin"] == "request":  # o pedido original (assunto, link ou texto) continua valendo
+            job = run_research(ctx, chat_id, week_id=old["week_id"], slots=1, label_prefix="Nova ideia",
+                               request=f"{old['brief']}{research.DIRECTION_MARK}{text}")
+        else:
+            if old["week_id"]:
+                db.update_week(old["week_id"], direction=text)
+            job = run_research(ctx, chat_id, week_id=old["week_id"], slots=1, direction=text, label_prefix="Nova ideia")
+        background(ctx, chat_id, job, "pesquisar com o direcionamento")
         return
     if awaiting == "request":
-        background(ctx, chat_id, run_research(ctx, chat_id, week_id=None, slots=1, request=text,
+        background(ctx, chat_id, run_research(ctx, chat_id, week_id=None, slots=1, request=brief_of(text),
                                               label_prefix="Proposta"), "apurar o pedido")
         return
     if awaiting == "theme":
-        background(ctx, chat_id, research_with_theme(ctx, chat_id, ref, text), "pesquisar o tema indicado")
+        background(ctx, chat_id, research_with_theme(ctx, chat_id, ref, brief_of(text)), "pesquisar o tema indicado")
         return
     if awaiting == "caption":
-        background(ctx, chat_id, regen_captions(ctx, chat_id, ref, text), "reescrever a legenda")
+        background(ctx, chat_id, regen_captions(ctx, chat_id, ref, text), "reescrever a legenda", lock=f"post:{ref}")
         return
     if awaiting == "tweet_dir":
         t = db.tweet(ref)
-        db.update_tweet(ref, status="discarded")
         background(ctx, chat_id, make_tweet(ctx, chat_id, t["payload"].get("seed") or xarm.seed_auto(), direction=text,
-                                            avoid=t["text"]), "reescrever o tweet")
+                                            avoid=t["text"], replaces=ref), "reescrever o tweet", lock=f"tweet:{ref}")
         return
     if awaiting == "tweet_when":
         background(ctx, chat_id, parse_when(ctx, chat_id, ref, text, kind="tweet"), "entender o horário")
@@ -1143,10 +1530,10 @@ async def on_text(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     intent = await llm.structured(prompts.ROLE, prompts.INTENT.format(text=text), Intent, fast=True)
     if intent.kind == "new_post" and xarm.mode() == "only":
         background(ctx, chat_id, make_tweet(ctx, chat_id, xarm.seed_request(
-            text if research.is_reference(text) else intent.brief)), "escrever o tweet")
+            text if research.is_reference(brief_of(text)) else intent.brief)), "escrever o tweet")
     elif intent.kind == "new_post":
         # Com link, vídeo ou texto de referência, vale a mensagem inteira (o resumo perderia o material).
-        brief = text if research.is_reference(text) else intent.brief
+        brief = text if research.is_reference(brief_of(text)) else brief_of(intent.brief)
         background(ctx, chat_id, run_research(ctx, chat_id, week_id=None, slots=1, request=brief,
                                               label_prefix="Proposta"), "apurar o pedido")
     elif intent.kind == "direction":
@@ -1171,10 +1558,43 @@ async def on_error(update: object, ctx: ContextTypes.DEFAULT_TYPE):
     log.error("erro não tratado", exc_info=err)
     if isinstance(update, Update) and allowed(update):
         try:
-            await say(ctx, update.effective_chat.id, f"Não consegui concluir.\n<code>{e(str(err))[:600]}</code>\n"
+            await say(ctx, update.effective_chat.id, f"Não consegui concluir.\n<code>{e(str(err)[:600])}</code>\n"
                                                      "Tente de novo. Se for um post, use /pendentes.")
         except Exception:
             log.exception("aviso de erro não enviado")
+
+
+async def upkeep_job(ctx: ContextTypes.DEFAULT_TYPE):
+    """De madrugada: guarda as métricas dos posts e apaga peças antigas. Falha aqui não incomoda ninguém no chat."""
+    for name, call in (("métricas", metrics.sync), ("limpeza", cleanup.run)):
+        try:
+            await call()
+        except Exception as ex:
+            log.warning("%s falhou: %s", name, ex)
+
+
+async def update_job(ctx: ContextTypes.DEFAULT_TYPE):
+    """Avisa uma vez por versão nova do kit."""
+    try:
+        found = await updates.newer()
+    except Exception as ex:
+        log.warning("conferência de versão falhou: %s", ex)
+        return
+    if not found or not cfg.allowed_chat_ids or db.get_setting("update_notified") == found[0]:
+        return
+    version, changes = found
+    await say(ctx, db.resolve_chat(cfg.allowed_chat_ids[0]),
+              f"<b>Versão nova do agente: {e(version)}</b> (a sua é a {e(updates.INSTALLED)})\n\n{e(changes)}\n\n"
+              f"Para atualizar, quem cuida da instalação cola <a href=\"{updates.PROMPT_URL}\">este prompt</a> no "
+              "Claude Code, na pasta da instalação. Não atualizo sozinho; aviso uma vez por versão.")
+    db.set_setting("update_notified", version)
+
+
+async def on_startup(app: Application):
+    await reschedule_checks(app)
+    if missed_week():
+        log.info("a pergunta da semana não saiu (bot fora do ar no horário): enviando agora")
+        app.job_queue.run_once(weekly_job, when=5, name="weekly-missed")
 
 
 def build_app() -> Application:
@@ -1184,7 +1604,7 @@ def build_app() -> Application:
            .pool_timeout(30).connection_pool_size(16)
            # getUpdates com request próprio para o vigia saber quando o polling para (agent/watchdog.py)
            .get_updates_request(watchdog.PollingRequest(connect_timeout=20, read_timeout=30, pool_timeout=30))
-           .post_init(reschedule_checks)
+           .post_init(on_startup)
            .build())
     app.add_handler(CommandHandler(["start", "ajuda", "help"], cmd_start))
     app.add_handler(CommandHandler("semana", cmd_semana))
@@ -1193,16 +1613,26 @@ def build_app() -> Application:
     app.add_handler(CommandHandler("status", cmd_status))
     app.add_handler(CommandHandler("pendentes", cmd_pendentes))
     app.add_handler(CommandHandler("verificar", cmd_verificar))
+    app.add_handler(CommandHandler("cancelar", cmd_cancelar))
+    app.add_handler(CommandHandler("calendario", cmd_calendario))
+    app.add_handler(CommandHandler("resultados", cmd_resultados))
     app.add_handler(CommandHandler("x", cmd_x))
     app.add_handler(CommandHandler("tweet", cmd_tweet))
     app.add_error_handler(on_error)
     app.add_handler(CallbackQueryHandler(on_button))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, on_text))
+    app.add_handler(MessageHandler(filters.VOICE | filters.AUDIO, on_voice))
+    app.add_handler(MessageHandler(filters.PHOTO | filters.Document.IMAGE, on_photo))
     app.add_handler(MessageHandler(filters.StatusUpdate.MIGRATE, on_migrate))
 
+    # O padrão descarta o que atrasar mais de 1 s (ex.: render pesado às 9h): roda assim que der
+    jq = app.job_queue
+    jq.scheduler.configure(**{**jq.scheduler_configuration, "job_defaults": {"misfire_grace_time": None, "coalesce": True}})
     h, m = map(int, cfg.weekly_time.split(":"))
     # No PTB, days vai de 0 = domingo a 6 = sábado; WEEKLY_DAY usa 0 = segunda.
     app.job_queue.run_daily(weekly_job, time=time(h, m, tzinfo=TZ), days=((cfg.weekly_day + 1) % 7,), name="weekly")
     xh, xm = map(int, cfg.x_time.split(":"))
     app.job_queue.run_daily(x_daily_job, time=time(xh, xm, tzinfo=TZ), name="x-daily")  # frente X: cota do dia
+    app.job_queue.run_daily(upkeep_job, time=time(4, 30, tzinfo=TZ), name="upkeep")
+    app.job_queue.run_daily(update_job, time=time(10, 0, tzinfo=TZ), name="update")
     return app
