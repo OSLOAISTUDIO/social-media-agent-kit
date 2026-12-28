@@ -7,16 +7,10 @@
   <div class="pad" style="padding-top: {{ ph + 56 }}px;">
     <div style="position: absolute; left: var(--m); right: var(--m); top: {{ 250 if story else 96 }}px;" class="top">
       <img class="logo" src="{{ assets }}/{{ v.logo_light if photo_cover else v.logo_dark }}" alt="{{ brand_name }}">
-      <span class="micro" style="color: {{ 'var(--serene)' if photo_cover else 'var(--ink-3)' }};">{{ kicker }}</span>
     </div>
-    <div>
-      {% if s.eyebrow %}<p class="eyebrow">{% if s.tag %}{{ s.tag }} · {% endif %}{{ s.eyebrow }}</p>{% elif s.tag %}<p class="eyebrow">{{ s.tag }}</p>{% endif %}
-      <h1 style="margin-top: 20px; font-size: 64px; line-height: 1.06;">{{ s.title|br }}</h1>
-      {% if s.lead %}<div class="grid" style="margin-top: 24px;"><p class="lead c1-5" style="font-size: 22px;">{{ s.lead }}</p></div>{% endif %}
-    </div>
-    <div class="foot">
-      <span class="micro">{{ site_url }}</span>
-      <span class="micro" style="color: var(--ink);">{{ 'Toque para continuar →' if story else 'Arraste →' }}</span>
+    <div style="margin: auto 0;">
+      <h1 style="font-size: 84px; line-height: 1.04;">{{ s.title|br }}</h1>
+      {% if s.lead %}<p class="lead" style="margin-top: 30px; font-size: 29px; max-width: 800px;">{{ s.lead }}</p>{% endif %}
     </div>
   </div>
 </section>

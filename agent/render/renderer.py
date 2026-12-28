@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import random
-from datetime import date
 from pathlib import Path
 
 from markupsafe import Markup, escape
@@ -32,8 +31,6 @@ def _rgb(hex_color: str) -> str:
     """'#275279' → '39,82,121' para usar em rgba() no CSS."""
     h = hex_color.lstrip("#")
     return ",".join(str(int(h[i:i + 2], 16)) for i in (0, 2, 4))
-MESES = ["Janeiro", "Fevereiro", "Março", "Abril", "Maio", "Junho", "Julho", "Agosto",
-         "Setembro", "Outubro", "Novembro", "Dezembro"]
 
 
 def photo_library() -> list[Path]:
@@ -66,12 +63,11 @@ def layout_css(network: str, layout_id: str) -> str:
 
 
 def build_html(content: dict, pillar: str, photos: tuple[Path, Path], story: bool) -> str:
-    today = date.today()
     lay = layouts.of(content, "instagram")
     return env.get_template("post.html.j2").render(
         cover_template=f"instagram/{lay['id']}/cover.html.j2",
         layout_css=Markup(layout_css("instagram", lay["id"])),
-        slides=content["slides"],
+        slides=[{**s, "eyebrow": None, "tag": None} for s in content["slides"]],  # posts antigos ainda têm os rótulos
         slug=content["slug"],
         images={k: Path(v).as_uri() for k, v in (content.get("_images") or {}).items()},
         story=story,
@@ -80,15 +76,15 @@ def build_html(content: dict, pillar: str, photos: tuple[Path, Path], story: boo
         photo_cta=photos[1].as_uri() if photos[1] else "",
         pillar=pillar,
         pillars=PILLARS,
-        kicker=f"{IDENTITY.get('kicker', 'Insights')} · {MESES[today.month - 1]} {today.year}",
+        kicker="",  # sem microlabels; a variável fica para o layout de marca que ainda a usa
         brand_name=BRAND_NAME,
         v=VISUAL,
         ink_rgb=_rgb(VISUAL["ink"]),
         paper_rgb=_rgb(VISUAL["paper"]),
         cta_button=IDENTITY["cta_button"],
         cover_photo=VISUAL.get("cover_photo", True),      # false: capa só com texto, no fundo da marca
-        slide_counter=VISUAL.get("slide_counter", True),  # false: sem "01 / 09" e sem barra de progresso
-        footer_tagline=IDENTITY.get("footer_tagline", ""),
+        slide_counter=VISUAL.get("slide_counter", True),  # false: sem a barra de progresso
+        footer_tagline="",
         site_url=cfg.site_url,
         handle=cfg.instagram_handle,
     )
@@ -113,6 +109,7 @@ async def render(content: dict, pillar: str, photos: tuple[Path, Path], out_dir:
     async with async_playwright() as p:
         browser = await p.chromium.launch()
         page = await browser.new_page(viewport={"width": 1300, "height": 2100}, device_scale_factor=SCALE)
+        page.set_default_timeout(120_000)  # servidor ocupado demora mais que os 30 s do padrão
         for story in (False, True):
             name = "stories" if story else "pecas"
             folder = out_dir / ("storie" if story else "feed")
@@ -120,7 +117,7 @@ async def render(content: dict, pillar: str, photos: tuple[Path, Path], out_dir:
             html_path = out_dir / f"{name}.html"
             html_path.write_text(build_html(content, pillar, photos, story), encoding="utf-8")
             await page.goto(html_path.as_uri())
-            await page.wait_for_function("window.__ready === true", timeout=20000)
+            await page.wait_for_function("window.__ready === true")
             await page.wait_for_timeout(300)
             if not story:
                 result["overflow"] = await page.evaluate("window.__overflow")
@@ -156,8 +153,9 @@ async def render_cover_layer(content: dict, pillar: str, photos: tuple[Path, Pat
     async with async_playwright() as p:
         browser = await p.chromium.launch()
         page = await browser.new_page(viewport={"width": 1300, "height": 2100}, device_scale_factor=1)
+        page.set_default_timeout(120_000)  # servidor ocupado demora mais que os 30 s do padrão
         await page.goto(html_path.as_uri())
-        await page.wait_for_function("window.__ready === true", timeout=20000)
+        await page.wait_for_function("window.__ready === true")
         await page.add_style_tag(content=LAYER_CSS)
         await page.locator("#slide-01").screenshot(path=str(out), omit_background=True)
         await browser.close()
@@ -169,21 +167,20 @@ async def render_linkedin(piece: dict, layout: dict, photo: Path | None, out_dir
     document, o PDF vetorial. Devolve {'format', 'images', 'pdf', 'overflow'}."""
     out_dir.mkdir(parents=True, exist_ok=True)
     w, h = (int(x) for x in layout["size"].lower().split("x"))
-    today = date.today()
     html = env.get_template(f"linkedin/{layout['id']}/piece.html.j2").render(
-        piece=piece, layout=layout, W=w, H=h, photo=photo.as_uri() if photo else "",
+        piece={**piece, "kicker": ""}, layout=layout, W=w, H=h, photo=photo.as_uri() if photo else "",
         colors=VISUAL.get("chart_colors") or CHART_COLORS,
         assets=cfg.assets_dir.as_uri(), v=VISUAL, ink_rgb=_rgb(VISUAL["ink"]), paper_rgb=_rgb(VISUAL["paper"]),
-        brand_name=BRAND_NAME, site_url=cfg.site_url, handle=cfg.instagram_handle,
-        kicker=f"{IDENTITY.get('kicker', 'Insights')} · {MESES[today.month - 1]} {today.year}")
+        brand_name=BRAND_NAME, site_url=cfg.site_url, handle=cfg.instagram_handle, kicker="")
     html_path = out_dir / "linkedin.html"
     html_path.write_text(html, encoding="utf-8")
     result: dict = {"format": layout["format"], "layout": layout["id"], "images": [], "pdf": None}
     async with async_playwright() as p:
         browser = await p.chromium.launch()
         page = await browser.new_page(viewport={"width": w + 200, "height": h + 200}, device_scale_factor=SCALE)
+        page.set_default_timeout(120_000)  # servidor ocupado demora mais que os 30 s do padrão
         await page.goto(html_path.as_uri())
-        await page.wait_for_function("window.__ready === true", timeout=20000)
+        await page.wait_for_function("window.__ready === true")
         await page.wait_for_timeout(300)
         result["overflow"] = await page.evaluate("window.__overflow")
         ids = await page.eval_on_selector_all(".art", "els => els.map(e => e.id)")

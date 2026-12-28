@@ -48,6 +48,23 @@ class ResearchResult(BaseModel):
     candidates: list[TopicProposal]
 
 
+class RefFact(BaseModel):
+    fact: str = Field(description="Fato, número ou passo exatamente como a referência traz")
+    public_source: str | None = Field(description="Instituição ou veículo público que a referência diz ser a origem do "
+                                                  "dado; null se é só afirmação de quem fala")
+
+
+class ReferenceDigest(BaseModel):
+    subject: str = Field(description="O assunto de que a referência trata, sem citar vídeo, canal, autor ou marca promovida")
+    context: str = Field(description="Contexto do que está sendo falado: situação, problema e a quem afeta, 3 a 6 frases")
+    importance: str = Field(description="Por que isso importa e o que muda para quem lê, 2 a 4 frases")
+    what_it_is: str = Field(description="O que é e como funciona, em linguagem simples, 3 a 6 frases")
+    how_to_apply: list[str] = Field(description="3 a 8 passos ou aplicações concretas tirados da referência")
+    facts: list[RefFact] = Field(description="Até 12 fatos úteis para o post, os mais fortes primeiro")
+    promoted: list[str] = Field(description="Produtos, cursos, serviços, canais e pessoas que a referência divulga ou cita "
+                                            "como dona do conteúdo (não entram no post)")
+
+
 # ---------------- post ----------------
 
 
@@ -79,7 +96,6 @@ Layout = Literal["cover", "big_number", "metrics", "list", "statement", "bars", 
 
 class Slide(BaseModel):
     layout: Layout
-    eyebrow: str | None = Field(description="Rótulo em caixa alta. Em conteúdo: 'Tema' (o número é inserido automaticamente)")
     title: str = Field(description="Display na capa/CTA, H2 nos demais. Uma ideia por slide")
     lead: str | None = Field(description="Frase de apoio, até ~140 caracteres")
     body: str | None = Field(description="Texto curto que acompanha o número/gráfico, até ~160 caracteres")
@@ -91,7 +107,6 @@ class Slide(BaseModel):
     x_labels: list[str] | None = Field(description="Rótulos do eixo X: primeiro e último (layout line)")
     visual_brief: str | None = Field(description="Layout illustration: o que o diagrama mostra (elementos, relações, fluxo), em 2 a 4 frases")
     visual_labels: list[str] | None = Field(description="Layout illustration: rótulos exatos dentro do diagrama, até 6, no máximo 3 palavras cada")
-    tag: str | None = Field(description="Tag retangular da capa, ex.: 'Em alta', 'Lançamento', 'Novo dado'")
     source: str | None = Field(description="Fonte do dado exibida no rodapé, ex.: 'Fonte: Veículo, 2026.'")
 
 
@@ -122,15 +137,12 @@ class ChartItem(BaseModel):
 
 
 class LinkedInChart(BaseModel):
-    axis_min_label: str = Field(description="Rótulo do começo do eixo, caixa alta curta, ex.: 'MENOS ADOÇÃO'")
-    axis_max_label: str = Field(description="Rótulo do fim do eixo, ex.: 'MAIS ADOÇÃO'")
     max_value: float = Field(description="Valor do fim do eixo (100 para porcentagem; senão um pouco acima do maior item)")
     items: list[ChartItem] = Field(description="3 a 6 itens comparáveis, do maior para o menor")
     source: str = Field(description="'Fonte: Veículo, ano.'")
 
 
 class LinkedInPiece(BaseModel):
-    kicker: str = Field(description="Chamada curta em caixa alta acima do título, até ~28 caracteres, ex.: 'O QUE OS DADOS MOSTRAM'")
     chart: LinkedInChart | None = Field(description="Gráfico comparativo com números do post (só no layout infográfico; "
                                                     "null se não houver 3 ou mais números comparáveis com fonte)")
     headline: str = Field(description="Título da peça, até ~70 caracteres, pode quebrar com \n")
@@ -144,7 +156,7 @@ class Fixes(BaseModel):
 
 
 class Intent(BaseModel):
-    kind: Literal["new_post", "direction", "other"]
+    kind: Literal["new_post", "direction", "stop", "other"]
     brief: str = Field(description="Briefing limpo extraído da mensagem")
 
 

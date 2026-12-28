@@ -39,7 +39,6 @@ def active() -> bool:
 class VideoPlan(BaseModel):
     needed: bool = Field(description="true só se uma animação explica algo do post melhor do que imagem parada")
     reason: str = Field(description="Por que o vídeo ajuda (ou por que não precisa), em uma frase")
-    eyebrow: str = Field(description="Rótulo curto do slide, ex.: 'Como funciona' (vazio se needed=false)")
     title: str = Field(description="Título H2 do slide animado, até ~55 caracteres (vazio se needed=false)")
     body: str = Field(description="Legenda curta abaixo da animação, até ~120 caracteres (pode ser vazia)")
     html: str = Field(description="Fragmento HTML com <style> e marcação da animação (vazio se needed=false)")
@@ -65,10 +64,11 @@ Se needed=true, escreva a animação (campo html):
   var(--ink) (texto/linhas), var(--azure) (acento, destaque), var(--surface) (blocos neutros),
   var(--line) (linhas finas) e var(--serene) (cor do fundo); fonte herdada (font-family: inherit).
   Estilo: {style}
-- Texto dentro da animação: até 6 rótulos curtos em português (no máximo 4 palavras cada), tamanho
-  mínimo 20px, em linha com os dados do post (não invente número).
+- Texto dentro da animação: até 6 textos curtos em português (no máximo 4 palavras cada), tamanho
+  mínimo 26px, em linha com os dados do post (não invente número). Nada de microlabel: sem caixa alta,
+  sem letras espaçadas, sem "01", "02" miúdo e sem legenda pequena.
 - Prefixe todas as classes CSS com "mv-" para não colidir com o template.
-- Títulos do slide (eyebrow/title/body) no tom da marca; o slide entra logo depois da ilustração.
+- Títulos do slide (title/body) no tom da marca; o slide entra logo depois da ilustração.
 
 # Tema
 {topic}
@@ -126,7 +126,7 @@ def insert(content: dict, vp: VideoPlan) -> dict:
     """Coloca o slide animado logo depois da ilustração (ou antes do CTA, se não houver ilustração)."""
     slides = [s for s in content["slides"] if s.get("layout") != "motion"]
     ill = next((i for i, s in enumerate(slides) if s.get("layout") == "illustration"), len(slides) - 2)
-    slide = {"layout": "motion", "eyebrow": vp.eyebrow or None, "title": vp.title, "lead": None,
+    slide = {"layout": "motion", "title": vp.title, "lead": None,
              "body": vp.body or None, "source": None, "motion_html": sanitize(vp.html),
              "motion_seconds": cfg.video_seconds}
     slides.insert(min(ill + 1, len(slides) - 1), slide)
@@ -169,6 +169,22 @@ def _ffmpeg() -> str | None:
         return shutil.which("ffmpeg")
 
 
+def audio_track(data: bytes) -> tuple[bytes | None, int]:
+    """Áudio (MP3) de um vídeo enviado e a duração em segundos. (None, 0) se não houver áudio."""
+    import tempfile
+
+    ff = _ffmpeg()
+    if not ff:
+        raise RuntimeError("ffmpeg não encontrado: não consigo abrir o vídeo")
+    with tempfile.TemporaryDirectory() as tmp:
+        src, out = Path(tmp) / "video", Path(tmp) / "audio.mp3"
+        src.write_bytes(data)
+        subprocess.run([ff, "-y", "-loglevel", "error", "-i", str(src), "-vn", "-ac", "1", "-b:a", "48k", str(out)],
+                       capture_output=True, timeout=300)
+        # 48 kbps constantes: 6.000 bytes por segundo
+        return (out.read_bytes(), round(out.stat().st_size / 6000)) if out.exists() and out.stat().st_size else (None, 0)
+
+
 async def record(html_path: Path, slide_id: str, out: Path, seconds: int) -> Path | None:
     """Grava o slide `slide_id` de `html_path` em MP4 (1080 × 1350, H.264, FPS quadros por segundo)."""
     from playwright.async_api import async_playwright
@@ -183,8 +199,9 @@ async def record(html_path: Path, slide_id: str, out: Path, seconds: int) -> Pat
     async with async_playwright() as p:
         browser = await p.chromium.launch()
         page = await browser.new_page(viewport={"width": 1300, "height": 2100}, device_scale_factor=1)
+        page.set_default_timeout(120_000)  # servidor ocupado demora mais que os 30 s do padrão
         await page.goto(html_path.as_uri())
-        await page.wait_for_function("window.__ready === true", timeout=20000)
+        await page.wait_for_function("window.__ready === true")
         el = page.locator(f"#{slide_id}")
         n = await page.evaluate(f"document.getElementById('{slide_id}').getAnimations({{subtree: true}}).length")
         if not n:

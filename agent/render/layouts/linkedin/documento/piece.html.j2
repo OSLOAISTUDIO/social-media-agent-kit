@@ -1,15 +1,14 @@
-{# Documento (PDF) do LinkedIn: abertura, páginas densas numeradas e fechamento. Sem foto. #}
+{# Documento (PDF) do LinkedIn: abertura, páginas densas e fechamento. Sem foto. #}
 {% extends "linkedin/base.html.j2" %}
 {% block pieces %}
 {% set total = piece.pages|length + 2 %}
 <section class="art" id="li-01" style="background: var(--ink);">
   <div class="pad dark">
-    <div class="top"><img class="logo" src="{{ assets }}/{{ v.logo_light }}" alt="{{ brand_name }}"><span class="micro">{{ kicker }}</span></div>
+    <div class="top"><img class="logo" src="{{ assets }}/{{ v.logo_light }}" alt="{{ brand_name }}"></div>
     <div class="stage">
       <h1>{{ piece.headline|br }}</h1>
       {% if piece.subhead %}<p class="text" style="margin-top: 32px;">{{ piece.subhead }}</p>{% endif %}
     </div>
-    <div class="foot"><span class="micro">{{ site_url }}</span><span class="micro">01 / {{ '%02d' % total }}</span></div>
   </div>
 </section>
 {% include "linkedin/_pages.html.j2" %}

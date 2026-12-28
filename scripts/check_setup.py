@@ -7,7 +7,7 @@ import sys
 
 import httpx
 
-from agent import publisher
+from agent import higgsfield, publisher
 from agent.config import cfg
 
 
@@ -63,7 +63,16 @@ async def services():
             ok("Runway", r.status_code == 200,
                f"{r.json().get('creditBalance', '?')} créditos" if r.status_code == 200 else str(r.status_code))
         else:
-            ok("Runway", True, "sem RUNWAY_API_KEY: todo post segue no free (opcional)")
+            ok("Runway", True, "sem RUNWAY_API_KEY: o botão do Runway não aparece (opcional)")
+
+        # Higgsfield (opcional, pago): a estimativa valida a chave e não gera nem cobra nada
+        if cfg.higgsfield_api_key:
+            r = await c.post(f"{higgsfield.API}/estimate/{cfg.higgsfield_image_model}", headers=higgsfield.headers(),
+                             json={"prompt": "test", "aspect_ratio": "3:4", "resolution": "1080p"})
+            ok("Higgsfield", r.status_code == 200,
+               f"US$ {r.json().get('usd', '?')} por foto" if r.status_code == 200 else f"{r.status_code} {r.text[:120]}")
+        else:
+            ok("Higgsfield", True, "sem HIGGSFIELD_API_KEY: o botão do Higgsfield não aparece (opcional)")
 
 
 async def supabase():

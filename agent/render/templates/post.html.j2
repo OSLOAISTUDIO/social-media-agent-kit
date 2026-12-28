@@ -7,7 +7,7 @@
   Gerado pelo Agent de postagem a partir do padrão de _social/panorama-educacao-infantil-2026/pecas.html.
   Feed 1080 × 1350 (4:5) · Stories 1080 × 1920 (9:16, áreas seguras 250px topo e 320px base).
   Margem 96px · grid de 6 colunas (128px) com gutter 24px · nada girado · radius 0 · sem sombra ·
-  separação por linha · peso 400 (500 só em botão e tag).
+  separação por linha · peso 400 (500 só no botão) · sem microlabels.
 -->
 <style>
 {% if v.font_regular %}
@@ -43,14 +43,11 @@ body { background: #d9d9d6; font-family: "{{ v.font_family }}", "Montserrat", "I
 
 .top { display: flex; align-items: center; justify-content: space-between; height: 28px; flex: none; }
 .logo { height: 24px; width: auto; display: block; }
-.micro { font-size: 15px; letter-spacing: .12em; text-transform: uppercase; color: var(--ink-3); }
 .foot { margin-top: auto; padding-top: 28px; border-top: 1px solid var(--line); display: flex; align-items: center; justify-content: space-between; gap: 40px; flex: none; }
 .progress { display: flex; gap: 6px; flex: none; }
 .progress i { display: block; width: 28px; height: 2px; background: var(--line); }
 .progress i.on { background: var(--azure); }
 
-.eyebrow { font-size: 16px; letter-spacing: .12em; text-transform: uppercase; color: var(--azure); }
-.dark .eyebrow { color: rgba({{ paper_rgb }},.78); }
 h1, h2 { text-wrap: balance; }
 h1 { font-weight: 400; font-size: 80px; line-height: 1.04; letter-spacing: -.025em; }
 h2 { font-weight: 400; font-size: 56px; line-height: 1.08; letter-spacing: -.025em; }
@@ -58,7 +55,7 @@ h2 { font-weight: 400; font-size: 56px; line-height: 1.08; letter-spacing: -.025
 .body { font-size: 22px; line-height: 1.5; color: var(--ink-2); }
 .big { font-size: 160px; line-height: .92; letter-spacing: -.04em; color: var(--azure); white-space: nowrap; }
 .metric { font-size: 96px; line-height: 1; letter-spacing: -.035em; color: var(--azure); white-space: nowrap; }
-.src { font-size: 14px; color: var(--ink-3); }
+.src { font-size: 19px; color: var(--ink-2); }
 .rule { border-top: 1px solid var(--line); }
 /* Bloco principal centralizado na vertical entre cabeçalho e rodapé (sem vão no meio do slide) */
 .stage { margin: auto 0; padding: 32px 0; }
@@ -72,10 +69,12 @@ h1, h2, .big, .metric, .statement { font-family: "{{ v.font_display }}", "{{ v.f
 .c1-3 { grid-column: 1 / 4; } .c4-6 { grid-column: 4 / 7; } .c1-4 { grid-column: 1 / 5; } .c5-6 { grid-column: 5 / 7; }
 .c1-2 { grid-column: 1 / 3; } .c3-4 { grid-column: 3 / 5; } .c3-6 { grid-column: 3 / 7; } .c1-5 { grid-column: 1 / 6; } .c1-6 { grid-column: 1 / 7; }
 
-.btn { display: inline-flex; align-items: center; gap: 14px; height: 60px; padding: 0 28px; border: 1px solid currentColor; font-size: 15px; font-weight: 500; letter-spacing: .2em; text-transform: uppercase; }
-.tag { display: inline-flex; align-items: center; height: 36px; padding: 0 14px; border: 1px solid currentColor; font-size: 13px; font-weight: 500; letter-spacing: .16em; text-transform: uppercase; }
+.btn { display: inline-flex; align-items: center; gap: 14px; height: 60px; padding: 0 28px; border: 1px solid currentColor; font-size: 22px; font-weight: 500; }
 {# CSS opcional do layout da vez (layouts/instagram/<id>/style.css): varia também os slides internos #}
 {{ layout_css|safe }}
+/* Regra fixa do kit: nenhuma peça tem microlabel (rótulo, chamada, tag, contador ou assinatura em letra miúda).
+   Vale também para os layouts da marca, por isso vem por último. Rodapé que ficar vazio some junto. */
+.micro, .eyebrow, .kicker, .tag, .foot:not(:has(> :not(.micro):not(:empty))) { display: none !important; }
 </style>
 </head>
 <body>
@@ -83,24 +82,17 @@ h1, h2, .big, .metric, .statement { font-family: "{{ v.font_display }}", "{{ v.f
 {% macro head(i, dark=false) -%}
   <div class="top">
     <img class="logo" src="{{ assets }}/{{ v.logo_light if dark else v.logo_dark }}" alt="{{ brand_name }}">
-    {% if slide_counter %}<span class="micro">{{ '%02d' % (i + 1) }} / {{ '%02d' % total }}</span>{% endif %}
   </div>
 {%- endmacro %}
 {% macro foot(i, s) -%}
   <div class="foot" style="margin-top: 72px;">
     <span class="src">{{ s.source or '' }}</span>
-    {% if slide_counter %}<div class="progress">{% for k in range(total) %}<i{% if k == i %} class="on"{% endif %}></i>{% endfor %}</div>
-    {% else %}<span class="micro">{{ site_url }}</span>{% endif %}
+    {% if slide_counter %}<div class="progress">{% for k in range(total) %}<i{% if k == i %} class="on"{% endif %}></i>{% endfor %}</div>{% endif %}
   </div>
-{%- endmacro %}
-{% macro title_block(n, s) -%}
-  <p class="eyebrow">{{ '%02d' % n }}{% if s.eyebrow %} · {{ s.eyebrow }}{% endif %}</p>
-  <h2 style="margin-top: 20px;">{{ s.title|br }}</h2>
 {%- endmacro %}
 
 {% for s in slides %}
 {% set i = loop.index0 %}
-{% set n = i %}{# conteúdo numerado a partir de 01 (capa é o slide 0) #}
 
 {% if s.layout == 'cover' %}
 {% include cover_template %}
@@ -112,27 +104,22 @@ h1, h2, .big, .metric, .statement { font-family: "{{ v.font_display }}", "{{ v.f
   <div class="pad dark">
     {{ head(i, true) }}
     <div class="stage">
-      <p class="eyebrow">{{ s.eyebrow or 'Obrigado por ler até aqui' }}</p>
-      <h1 style="margin-top: 20px;">{{ s.title|br }}</h1>
+      <h1>{{ s.title|br }}</h1>
       {% if s.lead %}<div class="grid" style="margin-top: 28px;"><p class="lead c1-4">{{ s.lead }}</p></div>{% endif %}
     </div>
 
     <div>
       <span class="btn">{{ cta_button }}</span>
-      <p class="micro" style="margin-top: 20px;">{{ site_url }}</p>
+      <p class="body" style="margin-top: 20px;">{{ site_url }}{% if handle %} · {{ handle }}{% endif %}</p>
     </div>
     {% set pcols = {2: ['c1-3','c4-6'], 3: ['c1-2','c3-4','c5-6'], 4: ['c1-3','c4-6','c1-3','c4-6']}[pillars|length] %}
     <div class="grid" style="margin-top: {{ 40 if pillars|length == 4 else 56 }}px; row-gap: 20px;">
       {% for name, desc in pillars %}
       <div class="{{ pcols[loop.index0] }} rule" style="padding-top: {{ 16 if pillars|length == 4 else 20 }}px; {{ '' if name == pillar else 'opacity: .62;' }}">
-        <p style="font-size: 19px; line-height: 1.3;">{{ name }}</p>
-        <p class="body" style="font-size: 16px; line-height: 1.45; margin-top: 8px;">{{ desc }}</p>
+        <p style="font-size: 24px; line-height: 1.3;">{{ name }}</p>
+        <p class="body" style="font-size: 19px; line-height: 1.4; margin-top: 8px;">{{ desc }}</p>
       </div>
       {% endfor %}
-    </div>
-    <div class="foot" style="margin-top: 48px;">
-      <span class="micro">{{ footer_tagline }}</span>
-      <span class="micro" style="text-transform: none; letter-spacing: .04em;">{{ handle }}</span>
     </div>
   </div>
 </section>
@@ -142,7 +129,7 @@ h1, h2, .big, .metric, .statement { font-family: "{{ v.font_display }}", "{{ v.f
   <div class="pad">
     {{ head(i) }}
     <div class="stage">
-    {{ title_block(n, s) }}
+    <h2>{{ s.title|br }}</h2>
 
     {% if s.layout == 'big_number' %}
       {% if s.lead %}<div class="grid" style="margin-top: 28px;"><p class="lead c1-5">{{ s.lead }}</p></div>{% endif %}
@@ -170,10 +157,10 @@ h1, h2, .big, .metric, .statement { font-family: "{{ v.font_display }}", "{{ v.f
       <ol style="list-style: none; margin-top: 56px;">
         {% for it in (s['items'] or [])[:4] %}
         <li class="grid rule" style="padding: 22px 0;">
-          <span class="micro" style="grid-column: 1 / 2; color: var(--azure); padding-top: 9px;">{{ '%02d' % loop.index }}</span>
+          <span style="grid-column: 1 / 2; color: var(--azure); font-size: 28px; line-height: 1.25;">{{ loop.index }}</span>
           <div style="grid-column: 2 / 7;">
             <p style="font-size: 28px; line-height: 1.25; letter-spacing: -.02em;">{{ it.title }}</p>
-            <p class="body" style="margin-top: 8px; font-size: 19px;">{{ it.text }}</p>
+            <p class="body" style="margin-top: 8px; font-size: 20px;">{{ it.text }}</p>
           </div>
         </li>
         {% endfor %}
@@ -247,7 +234,7 @@ h1, h2, .big, .metric, .statement { font-family: "{{ v.font_display }}", "{{ v.f
 <script>
 // Gráfico de linha: até 2 séries, a destacada na cor de acento, rótulo no ponto final.
 const css = name => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
-const FONT = "{{ v.font_family }}";
+const FONT = "{{ v.font_family }}, sans-serif";
 document.querySelectorAll("svg.line-chart").forEach(svg => {
   const series = JSON.parse(svg.dataset.series || "[]");
   const xl = JSON.parse(svg.dataset.x || "[]");
@@ -266,10 +253,10 @@ document.querySelectorAll("svg.line-chart").forEach(svg => {
     el("polyline", { points: pts.map(p => p.join(",")).join(" "), fill: "none", stroke: color, "stroke-width": 2.5, "stroke-linejoin": "round" });
     const [x, y] = pts[pts.length - 1];
     el("rect", { x: x - 4, y: y - 4, width: 8, height: 8, fill: color });
-    el("text", { x: x + 18, y: y + 6, "font-size": 18, fill: color, "font-family": FONT }, `${s.name} ${fmt(s.values[s.values.length - 1])}`);
+    el("text", { x: x + 18, y: y + 6, "font-size": 20, fill: color, "font-family": FONT }, `${s.name} ${fmt(s.values[s.values.length - 1])}`);
   });
-  if (xl[0]) el("text", { x: 0, y: 318, "font-size": 14, fill: css("--ink-3"), "font-family": FONT }, xl[0]);
-  if (xl[1]) el("text", { x: W, y: 318, "font-size": 14, fill: css("--ink-3"), "text-anchor": "end", "font-family": FONT }, xl[1]);
+  if (xl[0]) el("text", { x: 0, y: 320, "font-size": 19, fill: css("--ink-3"), "font-family": FONT }, xl[0]);
+  if (xl[1]) el("text", { x: W, y: 320, "font-size": 19, fill: css("--ink-3"), "text-anchor": "end", "font-family": FONT }, xl[1]);
 });
 
 // Títulos: se o modelo quebrou as linhas ("\n" → <br>) e alguma não cabe, reduz a fonte até cada

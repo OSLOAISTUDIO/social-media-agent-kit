@@ -11,13 +11,14 @@ máximo 1280 px, abaixo do mínimo do render em 2×.
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 from pathlib import Path
 
 import httpx
 from pydantic import BaseModel, Field
 
-from . import claude, db, llm, runway
+from . import claude, db, higgsfield, llm, runway
 from .config import brand, cfg
 from .render import renderer
 
@@ -29,6 +30,7 @@ CONF = brand.get("photos", {})
 MIN_SIDE = {"full": 2160, "half": 1400}
 ORIENTATION = {"full": "portrait", "half": "landscape"}
 PER_QUERY = 8
+PAID = {"runway": runway, "higgsfield": higgsfield}  # geradores pagos; content["_media"] diz qual o post usa
 MAX_CANDIDATES = 12
 
 
@@ -109,7 +111,7 @@ async def rank(cands: list[dict], content: dict, layout: dict, tmp: Path) -> tup
                 r.raise_for_status()
                 f = tmp / f"{c['key']}-thumb.jpg"
                 f.write_bytes(r.content)
-                blocks.append(claude.image_block(f, width=320))
+                blocks.append(await asyncio.to_thread(claude.image_block, f, 320))
                 shown.append(c)
             except Exception as ex:
                 log.warning("miniatura %s falhou: %s", c["key"], ex)
@@ -166,18 +168,19 @@ async def for_layout(content: dict, layout: dict, out_dir: Path) -> tuple[tuple[
     (None, None) quando o layout não usa imagem ou nada serviu."""
     if layout["image"] == "none":
         return (None, None), {}
-    if content.get("_media") == "runway":
-        rw = content.setdefault("_runway", {"credits": 0})
+    media = content.get("_media")
+    if gen := PAID.get(media):
+        rw = content.setdefault(f"_{media}", {gen.SPENT: 0})
         try:
-            cover, c1 = await runway.image(content, out_dir / "photos" / "runway-cover.png", "Opening shot")
-            rw["credits"] += c1  # já gasto, mesmo que a próxima falhe
-            cta, c2 = await runway.image(content, out_dir / "photos" / "runway-cta.png",
-                                         "Closing shot of the same scene, different angle")
-            rw["credits"] += c2
-            gen = {"source": "Runway", "author": "gerada", "author_url": "", "page_url": ""}
-            return (cover, cta), {"credits": [{**gen, "slot": "capa"}, {**gen, "slot": "CTA"}], "pool": []}
+            cover, c1 = await gen.image(content, out_dir / "photos" / f"{media}-cover.png", "Opening shot")
+            rw[gen.SPENT] += c1  # já gasto, mesmo que a próxima falhe
+            cta, c2 = await gen.image(content, out_dir / "photos" / f"{media}-cta.png",
+                                      "Closing shot of the same scene, different angle")
+            rw[gen.SPENT] += c2
+            made = {"source": gen.NAME, "author": "gerada", "author_url": "", "page_url": ""}
+            return (cover, cta), {"credits": [{**made, "slot": "capa"}, {**made, "slot": "CTA"}], "pool": []}
         except runway.RunwayError as ex:  # sem crédito ou falha: o post segue no caminho free
-            log.warning("Runway falhou nas fotos, segue no free: %s", ex)
+            log.warning("%s falhou nas fotos, segue no free: %s", gen.NAME, ex)
             rw["error"] = str(ex)
     src = source()
     if layout["image"] == "illustration" or src == "generate":

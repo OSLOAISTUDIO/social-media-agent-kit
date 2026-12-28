@@ -29,7 +29,7 @@ TOPIC = TopicProposal(
 
 
 async def fake_image(prompt, out_path, **kw):
-    assert kw.get("model") == "gpt-image-2" and "ERP E CRM" in prompt, kw
+    assert kw.get("model") == "gpt-image-2" and "ERP e CRM" in prompt, kw
     from agent.illustration import REFERENCE
     if REFERENCE.exists():  # marcas sem imagem de referência geram só pelo texto de estilo
         assert kw.get("reference") and Path(kw["reference"]).name == REFERENCE.name, "referência de estilo"
@@ -57,7 +57,7 @@ def test_language_guard():
     """Cada regra de linguagem configurada para a marca ativa precisa disparar."""
     bad = json.loads(json.dumps(sample))
     banned = content.BANNED[0] if content.BANNED else ""
-    bad["caption_instagram"] = f"Isso não é X, é Y — e é {banned}! Mais do que A, B."
+    bad["caption_instagram"] = f"Isso não é X, é Y — e é {banned}! Mais do que A, B. Neste vídeo, você aprende."
     v = content.language_violations(bad)
     labels = " ".join(v)
     for _, label in content.CHECKS:

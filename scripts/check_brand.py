@@ -14,7 +14,7 @@ TEMPLATE = {"instagram": "cover.html.j2", "linkedin": "piece.html.j2"}
 IMAGES = {"photo", "none", "illustration"}
 HEX = re.compile(r"^#[0-9A-Fa-f]{6}$")
 REQUIRED = {
-    "identity": ["name", "category", "city", "site", "instagram", "kicker", "footer_tagline", "cta_button", "editorial_standard"],
+    "identity": ["name", "category", "city", "site", "instagram", "cta_button", "editorial_standard"],
     "voice": ["language_label", "audience", "tone", "cover_example"],
     "research": ["subject"],
     "visual": ["paper", "ink", "accent", "surface", "font_family", "logo_light", "logo_dark"],

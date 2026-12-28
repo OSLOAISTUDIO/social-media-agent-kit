@@ -8,8 +8,6 @@ category = "empresa fictícia de exemplo"
 city = "São Paulo, Brasil"
 site = "atlas.exemplo.com"
 instagram = "@atlas.exemplo"
-kicker = "Insights"
-footer_tagline = "Empresa de exemplo"
 cta_button = "Fale com a Atlas no link da bio →"
 editorial_standard = "dados verificáveis e linguagem simples"
 
@@ -69,8 +67,8 @@ style = '''Premium editorial isometric illustration.
   (search, mail, document, people, chart, calendar, gear: minimal, consistent stroke).
 - Data details: small bar charts in graded green tones, thin text lines suggesting documents,
   one big metric if it helps the story.
-- Numbered side labels with thin leader lines to each layer/element, small wide-tracked uppercase
-  sans-serif in muted grey-green (#5F7570), formatted like "01 · DADOS".
+- Side names with thin leader lines to each layer/element, large readable sentence-case sans-serif in
+  deep green (#2F5D50), like "Dados". Never small uppercase labels or numbering.
 - Background: solid flat white edge to edge, no texture, no vignette, generous empty margin
   (at least 7% on every side). Composition centred, balanced, nothing cropped.
 Strictly NO: people, faces, robots, brains, circuit boards, glowing effects, neon, gradients in the

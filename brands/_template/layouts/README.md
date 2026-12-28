@@ -29,17 +29,20 @@ Depois de criar, declare no `brand.toml` (`[instagram] rotation` e `[[instagram.
    `BRAND=<slug> python -m tests.render_sample --all-layouts --photo <uma-foto.jpg>`
    e depois `python -m scripts.check_brand <slug>`.
 
+6. Sem microlabels: nenhum rótulo em letra miúda ou caixa alta, tag, contador, "arraste" ou assinatura de rodapé, mesmo
+   que a referência tenha. O kit esconde `.micro`, `.eyebrow`, `.kicker` e `.tag` em qualquer layout.
+
 ## Variáveis disponíveis
 
-Capa do Instagram (dentro do loop de slides): `s` (o slide: `title`, `lead`, `eyebrow`, `tag`), `i`,
-`story`, `photo_cover` (vazio quando não há foto), `kicker`, `site_url`, `brand_name`, `assets`,
+Capa do Instagram (dentro do loop de slides): `s` (o slide: `title`, `lead`), `i`,
+`story`, `photo_cover` (vazio quando não há foto), `site_url`, `brand_name`, `assets`,
 `v` (cores, fontes e logos do `[visual]`), `paper_rgb`, `ink_rgb`. Classes prontas: `.art`, `.pad`,
-`.dark`, `.photo`, `.top`, `.logo`, `.micro`, `.stage`, `.foot`, `.eyebrow`, `.tag`, `.lead`, `.grid`.
+`.dark`, `.photo`, `.top`, `.logo`, `.stage`, `.foot`, `.lead`, `.grid`.
 O `id` da `<section class="art">` precisa ser `slide-{{ '%02d' % (i + 1) }}`.
 
-LinkedIn (`{% extends "linkedin/base.html.j2" %}` e o bloco `pieces`): `piece` (`kicker`, `headline`,
+LinkedIn (`{% extends "linkedin/base.html.j2" %}` e o bloco `pieces`): `piece` (`headline`,
 `subhead`, `chart` ou nulo, `pages[]` com `title`, `text`, `big`, `source`, e `closing`), `photo`, `W`,
-`H`, `kicker`, `site_url`, `brand_name`, `assets`, `v`, `colors` (cores das séries). `chart` tem
-`axis_min_label`, `axis_max_label`, `max_value`, `items[]` (`label`, `value`, `display`, `note`) e
+`H`, `site_url`, `brand_name`, `assets`, `v`, `colors` (cores das séries). `chart` tem
+`max_value`, `items[]` (`label`, `value`, `display`, `note`) e
 `source`; ele só vem preenchido em layout com `chart = true` no `[[linkedin.layouts]]`. Para um layout
 com capa própria e as páginas de detalhe do kit, inclua `{% include "linkedin/_pages.html.j2" %}`.

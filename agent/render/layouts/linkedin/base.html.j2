@@ -30,19 +30,19 @@ body { background: #d9d9d6; font-family: "{{ v.font_family }}", "Inter", sans-se
 .veil { position: absolute; inset: 0; background: linear-gradient(180deg, rgba(var(--overlay),.35), rgba(var(--overlay),.25) 40%, rgba(var(--overlay),.88)); }
 .top { display: flex; align-items: center; justify-content: space-between; flex: none; }
 .logo { height: 24px; width: auto; display: block; }
-.micro { font-size: 15px; letter-spacing: .1em; text-transform: uppercase; color: var(--ink-3); }
 .foot { margin-top: auto; padding-top: 24px; border-top: 1px solid var(--line); display: flex; justify-content: space-between; gap: 32px; flex: none; }
-.kicker { font-size: 16px; letter-spacing: .12em; text-transform: uppercase; color: var(--accent); }
-.dark .kicker { color: rgba({{ paper_rgb }},.8); }
 h1, h2 { font-weight: 400; letter-spacing: -.025em; text-wrap: balance; }
 h1 { font-size: 76px; line-height: 1.04; }
 h2 { font-size: 52px; line-height: 1.08; }
 .text { font-size: 26px; line-height: 1.5; color: var(--ink-2); max-width: 820px; }
 .big { font-size: 140px; line-height: .95; letter-spacing: -.04em; color: var(--accent); white-space: nowrap; }
-.src { font-size: 14px; color: var(--ink-3); }
+.src { font-size: 19px; color: var(--ink-2); }
 .stage { margin: auto 0; }
 {% if v.font_display_file %}h1, h2, .big { font-family: "{{ v.font_display }}", "{{ v.font_family }}", sans-serif; }{% endif %}
 {% block css %}{% endblock %}
+/* Regra fixa do kit: nenhuma peça tem microlabel (rótulo, chamada, tag, contador ou assinatura em letra miúda).
+   Vale também para os layouts da marca, por isso vem por último. Rodapé que ficar vazio some junto. */
+.micro, .eyebrow, .kicker, .tag, .foot:not(:has(> :not(.micro):not(:empty))) { display: none !important; }
 </style>
 </head>
 <body>

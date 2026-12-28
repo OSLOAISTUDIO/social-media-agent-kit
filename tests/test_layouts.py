@@ -17,6 +17,7 @@ from PIL import Image  # noqa: E402
 
 from agent import claude, content, db, layouts, llm, photos, publisher  # noqa: E402
 from agent.config import brand  # noqa: E402
+from agent.render import renderer  # noqa: E402
 from agent.models import EditorialReview, LinkedInPiece, PostContent, TopicProposal  # noqa: E402
 
 # Marca com 3 layouts no Instagram e documento próprio no LinkedIn
@@ -111,8 +112,42 @@ def lay(p: dict) -> str:
     return p["content"]["_layout"]["instagram"]
 
 
+LABELS = ".micro, .eyebrow, .kicker, .tag"
+
+
+async def test_no_microlabels():
+    """Post antigo (com eyebrow, tag e kicker) e layout de marca com .micro: nada disso aparece nas peças."""
+    from playwright.async_api import async_playwright
+
+    old = json.loads((here / "sample_post.json").read_text())
+    assert old["slides"][0]["tag"] and old["slides"][1]["eyebrow"] and li_sample["kicker"], "a amostra é de post antigo"
+    out = Path("/tmp/social-media-agent-test-layouts/labels")
+    out.mkdir(parents=True, exist_ok=True)
+    pages = {f"ig-{lid}-{story}": renderer.build_html({**old, "_layout": {"instagram": lid}}, "Pilar 2", (None, None), story)
+             for lid in layouts.catalog("instagram") for story in (False, True)}
+    for lid, lay_ in layouts.catalog("linkedin").items():
+        if lay_["format"] != "text":
+            await renderer.render_linkedin(li_sample, lay_, None, out / lid)
+            pages[f"li-{lid}"] = (out / lid / "linkedin.html").read_text()
+    async with async_playwright() as p:
+        browser = await p.chromium.launch()
+        page = await browser.new_page()
+        for name, html in pages.items():
+            extra = '<div class="foot"><span class="src"></span><span class="micro">RÓTULO DA MARCA</span></div><p class="kicker">X</p>'
+            await page.set_content(html.replace('<div class="pad', extra + '<div class="pad'))
+            assert await page.locator(LABELS).count(), "o layout da marca trouxe rótulos"
+            seen = await page.evaluate("s => [...document.querySelectorAll(s)].filter(x => x.offsetParent).length", LABELS)
+            text = (await page.evaluate("document.body.innerText")).lower()
+            assert not seen and "rótulo da marca" not in text, (name, seen)
+            for gone in ("em alta", "arraste", "toque para", "/ 09", "obrigado por ler", "insights", "menos adoção"):
+                assert gone not in text, (name, gone)
+        await browser.close()
+    print(f"microlabels ok: nenhum em {len(pages)} conjuntos de peças, nem em post antigo ou layout da marca")
+
+
 async def main():
     db.init()
+    await test_no_microlabels()
     llm.structured, llm.generate_image, claude.structured = fake_structured, fake_image, fake_claude
     real = httpx.AsyncClient
     httpx.AsyncClient = lambda **kw: real(transport=httpx.MockTransport(handler), **kw)

@@ -4,6 +4,7 @@ import asyncio
 import json
 import os
 import shutil
+import subprocess
 from datetime import datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace as NS
@@ -452,6 +453,8 @@ async def test_cancel():
     bot.background(ctx, 1, slow("publicação"), "publicar", lock="post:1", cancel=False)
     bot.background(ctx, 2, slow("outro chat"), "pesquisar temas")
     db.set_awaiting(1, "revision", 1)
+    db.execute("DELETE FROM topics")
+    db.execute("INSERT INTO topics (id, title, payload, status, created_at) VALUES (1, 'T', '{}', 'approved', '2026')")
     await asyncio.sleep(0)
     SENT.clear()
     await bot.cmd_cancelar(NS(effective_chat=NS(id=1)), ctx)
@@ -459,8 +462,250 @@ async def test_cancel():
     await drain(ctx)
     await asyncio.sleep(0)
     assert done == ["publicação", "outro chat"], done
-    assert not bot.BUSY and not bot.TASKS and db.awaiting(1)[0] is None and len(SENT) == 1
+    assert not bot.BUSY and not bot.RUNNING and db.awaiting(1)[0] is None
+    # a tarefa era a criação de um post: uma mensagem do que parou e outra perguntando do rascunho
+    assert len(SENT) == 2 and "segue até o fim" in SENT[0][0] and buttons(SENT[1]) == ["dk:1", "dx:1"], SENT
+    assert db.get_setting("running") == "[]", "tarefa terminada ou cancelada não vira aviso"
     print("cancelar ok: para a tarefa e a pergunta, nunca a publicação nem outro chat")
+
+
+def buttons(sent) -> list[str]:
+    return [b.callback_data for row in sent[1].inline_keyboard for b in row]
+
+
+def test_stop_words():
+    for t in ("para", "Parar!", "pare", "para tudo", "pode parar", "cancela esse post", "cancelar", "interrompe a produção",
+              "pausa por favor", "pausar", "não, para", "para de criar o post", "por favor, pare agora", "stop"):
+        assert bot.STOP.fullmatch(t), t
+    for t in ("para quinta às 18h", "não para", "para o LinkedIn, faz um texto", "post sobre pausa no trabalho",
+              "para amanhã", "cancelamento de contratos com IA", "faz um post sobre parar de usar planilha"):
+        assert not bot.STOP.fullmatch(t), t
+
+
+async def test_stop_and_draft():
+    """Parar por mensagem no meio da criação: pergunta, rascunho de 30 min que continua de onde parou, exclusão."""
+    ctx, gate, wrote = context(), asyncio.Event(), []
+    for t in ("posts", "topics", "drafts"):
+        db.execute(f"DELETE FROM {t}")
+    reserve = db.add_topic(None, {"title": "Reserva", "pillar": "P"}, "backlog", "request", "b1", "pedido")
+    tid = db.add_topic(None, {"title": "Tema <x>", "pillar": "P"}, "approved", "request", "b1", "pedido")
+
+    async def ask_(prompt, **k):
+        wrote.append(prompt)
+        costs.record_usd("openai", 0.10)
+        return json.loads(json.dumps(sample))
+
+    async def same(c, *a, **k):
+        return c
+
+    async def none(*a, **k):
+        return None
+
+    async def save(topic_id, pillar, c, version, photos=None, **k):
+        await gate.wait()
+        return db.add_post(topic_id, {**c, "_render": {}}, "", photos, version)
+
+    async def reviewed(post_id, topic):
+        return post_id
+    previews = []
+
+    async def preview(c, chat, post_id):
+        previews.append(post_id)
+    names = ("_ask", "_polish", "_editorial", "_with_video", "_save", "_review_post")
+    real = [getattr(content, n) for n in names], bot.send_preview, reviewer.review_plan
+    for n, f in zip(names, (ask_, same, same, same, save, reviewed)):
+        setattr(content, n, f)
+    bot.send_preview, reviewer.review_plan = preview, none
+
+    async def start(data):
+        await press(ctx, data)
+        for _ in range(50):
+            await asyncio.sleep(0)
+
+    async def stop(text):
+        SENT.clear()
+        await bot.handle_text(ctx, 1, text)
+        assert not bot.RUNNING and not bot.BUSY and buttons(SENT[-1]) == [f"dk:{tid}", f"dx:{tid}"], SENT
+    await start(f"md:{tid}:free")
+    assert bot.busy_in(1) and db.draft(tid)["content"]["slides"], "o texto pronto fica guardado antes do render"
+    await stop("para tudo")
+    assert abs(db.cost("draft", tid) - 0.10) < 1e-9, "o que já foi gasto entra na conta"
+    # guarda por 30 minutos; reiniciar o bot não perde o prazo
+    await press(ctx, f"dk:{tid}")
+    left = datetime.fromisoformat(db.draft(tid)["expires_at"]) - datetime.now(bot.TZ)
+    assert timedelta(minutes=29) < left <= timedelta(minutes=30) and ctx.jobs[-1][0] == f"draft-{tid}"
+    boot = context()
+    await bot.on_startup(NS(job_queue=boot.application.job_queue))
+    assert f"draft-{tid}" in [n for n, _ in boot.jobs]
+    # continuar: prazo sai, não escreve de novo, e parar outra vez também funciona
+    await start(f"dc:{tid}")
+    assert db.draft(tid)["expires_at"] is None and len(wrote) == 1
+    await bot.draft_job(NS(bot=ctx.bot, job=NS(data=tid)))
+    assert db.topic(tid)["status"] == "approved", "rascunho retomado não é apagado no fim do prazo"
+
+    async def says_stop(*a, **k):
+        return NS(kind="stop", brief="")
+    ask_model, llm.structured = llm.structured, says_stop
+    await stop("esquece, não quero mais")
+    llm.structured = ask_model
+    # reinício no meio também oferece continuar
+    SENT.clear()
+    await bot.interrupted_job(NS(bot=ctx.bot, job=NS(data=[[1, "criar o post", f"topic:{tid}"], [1, "publicar", "post:9"]])))
+    assert buttons(SENT[0]) == [f"dc:{tid}", f"dk:{tid}", f"dx:{tid}"] and SENT[1][1] is None and "confira a rede" in SENT[1][0]
+    gate.set()
+    await start(f"dc:{tid}")
+    await drain(ctx)
+    pid = previews[-1]
+    assert len(wrote) == 1 and db.post(pid)["content"]["slides"] and not db.draft(tid), "retomou do texto pronto"
+    # excluir: nada do conteúdo sobra, o número não é reaproveitado e botão antigo não age em outro post
+    runs = bot.cfg.runs_dir / f"{tid:04d}-tema"
+    runs.mkdir(parents=True, exist_ok=True)
+    db.save_draft(tid, chat_id=1, expires_at=(datetime.now(bot.TZ) - timedelta(minutes=1)).isoformat())
+    await bot.draft_job(NS(bot=ctx.bot, job=NS(data=tid)))
+    assert not runs.exists() and not db.draft(tid) and "apagado" in SENT[-1][0]
+    for t in (tid, reserve):
+        assert (db.topic(t)["status"], db.topic(t)["title"], db.topic(t)["payload"]) == ("deleted", "", {}), "tema e reservas"
+    assert db.post(pid)["content"] == {} and "Tema" not in json.dumps(db.recent_titles())
+    assert db.add_topic(None, {"title": "Outro", "pillar": "P"}, "proposed") not in (tid, reserve)
+    for data in (f"ok:{pid}", f"dc:{tid}", f"ap:{tid}"):
+        await press(ctx, data)
+        assert SENT[-1][0] in (bot.GONE, "Esse tema já virou post (ou está virando). Use /pendentes para ver a prévia."), SENT[-1]
+    # post aprovado nunca é excluído
+    ok = new_post("approved")
+    assert not await bot.purge(db.post(ok)["topic_id"]) and db.post(ok)["content"]["slides"]
+    SENT.clear()
+    text, bot.topic_text = bot.topic_text, lambda x, label: x["title"]
+    await bot.cmd_pendentes(NS(effective_chat=NS(id=1)), ctx)
+    bot.topic_text = text
+    assert [t for t, _ in SENT if t in ("", "Outro")] == ["Outro"], "excluído não volta em /pendentes"
+    for i, n in enumerate(names):
+        setattr(content, n, real[0][i])
+    bot.send_preview, reviewer.review_plan = real[1:]
+    db.execute("DELETE FROM posts")
+    print("parar ok: para por mensagem, guarda 30 min, continua sem reescrever e exclui do banco sem deixar conteúdo")
+
+
+async def test_no_timeouts():
+    """Rede ruim ou etapa longa: o clique vale, o álbum chega foto a foto e a tarefa longa avisa que está viva."""
+    ctx, log_ = context(), []
+    pid = new_post("review", stories=2)
+
+    async def late(*a, **k):
+        raise bot.BadRequest("Query is too old and response timeout expired")
+
+    async def offline(*a, **k):
+        raise bot.TimedOut()
+    q = NS(data=f"when:{pid}", answer=late, edit_message_reply_markup=offline, message=NS(reply_markup=None))
+    SENT.clear()
+    await bot.on_button(NS(callback_query=q, effective_chat=NS(id=1), message=None), ctx)
+    assert SENT, "clique antigo ou rede ruim não perde o pedido"
+    sleep = asyncio.sleep
+
+    async def fast(s):
+        await sleep(0)
+    bot.asyncio.sleep = fast
+
+    async def group(chat, media):
+        log_.append("álbum")
+        raise bot.TimedOut()
+
+    async def photo(chat, data, caption=None):
+        assert len(data) < 500_000
+        log_.append(caption)
+
+    async def edit(text, chat, mid):
+        log_.append(text)
+
+    async def delete(chat, mid):
+        log_.append("apagou")
+
+    async def first(chat, text, **k):
+        log_.append(text)
+        return NS(message_id=5)
+    ctx.bot = NS(send_media_group=group, send_photo=photo, send_message=first, edit_message_text=edit, delete_message=delete)
+    await bot.send_album(ctx, 1, db.post(pid)["content"]["_render"]["feed"], "Carrossel")
+    assert log_[-2:] == ["Carrossel", None] and "álbum" in log_, log_
+    log_.clear()
+    gate = asyncio.Event()
+    bot.background(ctx, 1, gate.wait(), "criar o post")
+    for _ in range(12):
+        await sleep(0)
+    gate.set()
+    await drain(ctx)
+    for _ in range(5):
+        await sleep(0)
+    bot.asyncio.sleep = sleep
+    assert "Ainda trabalhando: criar o post (2 min)" in log_[0] and "(3 min)" in log_[1] and log_[-1] == "apagou", log_
+    db.execute("DELETE FROM posts")
+    print("sem timeout ok: clique antigo, álbum foto a foto, aviso de andamento")
+
+
+async def test_reference():
+    """Vídeo longo é lido uma vez e vira resumo; quem escreve não recebe link, canal nem transcrição."""
+    prompts_seen, long = [], "Compre o curso da Ferramenta X. " * 3000
+
+    async def fake(instructions, prompt, schema, **k):
+        prompts_seen.append(prompt)
+        if schema.__name__ == "ReferenceDigest":
+            return schema(subject="Memória para agentes", context="c", importance="i", what_it_is="w", how_to_apply=["passo"],
+                          facts=[{"fact": "30%", "public_source": "IBGE"}, {"fact": "10x", "public_source": None}],
+                          promoted=["Ferramenta X"])
+        return NS(candidates=[])
+    real, llm.structured = llm.structured, fake
+    _, refs = await research.research(n=1, request=f"faz um post{research.VIDEO_MARK}{long}")
+    assert len(prompts_seen[0]) > len(long) and len(prompts_seen[1]) < 12000 and long[:200] not in prompts_seen[1]
+    assert "Memória para agentes" in refs and "fonte pública: IBGE" in refs and "Não entra no post: Ferramenta X" in refs
+
+    async def broken(*a, **k):
+        raise RuntimeError("fora do ar")
+    llm.structured = broken
+    assert await research.digest("x" * 50000, "p") == "x" * 12000, "sem resumo, segue como antes"
+    llm.structured = real
+    topic = {"title": "T", "_refs": refs, "sources": [{"name": "Vídeo do canal X", "url": "https://youtu.be/x"}],
+             "data_points": [{"fact": "30%", "source_url": "https://youtu.be/x"}]}
+    assert "youtu" not in json.dumps(content._brief(topic)) and content._brief(topic)["data_points"] == ["30%"]
+    assert content._brief({"title": "T", "sources": [1]})["sources"] == [1], "pesquisa normal mantém as fontes"
+    bad = json.loads(json.dumps(sample))
+    bad["slides"][1]["source"], bad["slides"][1]["title"] = "Vídeo enviado pelo humano", "O que este vídeo mostra"
+    assert any("referência enviada" in p for p in content._structure_problems(bad))
+    assert any("menção à referência" in p for p in content.language_violations(bad))
+    ok = {**sample, "caption_instagram": "Use este canal de vendas para atender melhor."}
+    assert not any("menção à referência" in p for p in content.language_violations(ok))
+
+    # vídeo enviado como arquivo: extrai o áudio de verdade, transcreve e segue como referência
+    f, mute = Path(DATA) / "v.mp4", Path(DATA) / "mudo.mp4"
+    base = [video._ffmpeg(), "-y", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc=size=64x64:rate=5"]
+    subprocess.run([*base, "-f", "lavfi", "-i", "sine", "-t", "3", str(f)], check=True)
+    subprocess.run([*base, "-t", "1", str(mute)], check=True)
+    assert video.audio_track(mute.read_bytes()) == (None, 0)
+    ctx, got = context(), []
+    ctx.bot.username, ctx.bot.id = "bot", 99
+
+    async def heard(audio, name, secs):
+        assert name == "video.mp3" and 2 <= secs <= 4, secs
+        return "fala do vídeo"
+
+    async def run(c, chat, **k):
+        got.append(k["request"])
+    keep = llm.transcribe, bot.run_research
+    llm.transcribe, bot.run_research = heard, run
+
+    def upd(path, size=None):
+        async def down():
+            return bytearray(path.read_bytes())
+
+        async def get():
+            return NS(download_as_bytearray=down)
+        return NS(effective_chat=NS(id=1, type="private"), message=NS(
+            caption="post para CFOs", video=NS(get_file=get, file_size=size or 1), document=None, message_id=8, reply_to_message=None))
+    for u in (upd(f), upd(mute), upd(f, 30 * 1024 * 1024)):
+        SENT.clear()
+        await bot.on_video(u, ctx)
+        await drain(ctx)
+    llm.transcribe, bot.run_research = keep
+    assert got == [f"post para CFOs{research.VIDEO_MARK}fala do vídeo"] and research.is_reference(got[0]), got
+    assert "20 MB" in SENT[-1][0]
+    print("referência ok: vídeo longo vira resumo, sem link nem canal para quem escreve, arquivo de vídeo transcrito")
 
 
 async def test_runway_warning():
@@ -575,6 +820,10 @@ async def main():
     await test_cleanup()
     await test_metrics()
     await test_cancel()
+    test_stop_words()
+    await test_stop_and_draft()
+    await test_no_timeouts()
+    await test_reference()
     await test_runway_warning()
     await test_voice_and_photo()
 

@@ -57,8 +57,9 @@ if [[ -x "$VENV/bin/pip" ]]; then
   else
     TESTS_OK=0; echo "  ✗ testes dos agentes falharam: rode ./run.sh test para ver o detalhe"
   fi
-  if "$VENV/bin/python" -m tests.test_layouts >/dev/null 2>&1 && "$VENV/bin/python" -m tests.test_runway >/dev/null 2>&1; then
-    echo "  ✓ testes de layouts, fotos, LinkedIn e Runway ok"
+  if "$VENV/bin/python" -m tests.test_layouts >/dev/null 2>&1 && "$VENV/bin/python" -m tests.test_runway >/dev/null 2>&1 \
+     && "$VENV/bin/python" -m tests.test_higgsfield >/dev/null 2>&1; then
+    echo "  ✓ testes de layouts, fotos, LinkedIn, Runway e Higgsfield ok"
   else
     TESTS_OK=0; echo "  ✗ testes de layouts falharam: rode ./run.sh test para ver o detalhe"
   fi

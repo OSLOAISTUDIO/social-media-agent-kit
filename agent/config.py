@@ -56,6 +56,10 @@ class Config:
     runway_api_key: str = _env("RUNWAY_API_KEY")
     runway_image_model: str = _env("RUNWAY_IMAGE_MODEL", "gen4_image")
     runway_video_model: str = _env("RUNWAY_VIDEO_MODEL", "gen4_turbo")
+    # Higgsfield (opcional, pago): mesmo papel do Runway, com a conta Higgsfield da empresa ("id-da-chave:segredo")
+    higgsfield_api_key: str = _env("HIGGSFIELD_API_KEY")
+    higgsfield_image_model: str = _env("HIGGSFIELD_IMAGE_MODEL", "higgsfield-ai/soul/v2/standard")
+    higgsfield_video_model: str = _env("HIGGSFIELD_VIDEO_MODEL", "kling-video/v3.0-turbo/image-to-video")
     # ChatGPT Images 2: usado no slide de ilustração/diagrama de todo post
     illustration_model: str = _env("OPENAI_ILLUSTRATION_MODEL", "gpt-image-2")
     illustration_quality: str = _env("OPENAI_ILLUSTRATION_QUALITY", "high")

@@ -9,8 +9,6 @@ category = "PENDENTE"
 city = "PENDENTE"
 site = "PENDENTE"
 instagram = "PENDENTE"
-kicker = "PENDENTE"
-footer_tagline = "PENDENTE"
 cta_button = "Fale com a __NOME__ no link da bio →"
 editorial_standard = "PENDENTE"
 
@@ -67,7 +65,7 @@ news_us = ["__TEMA_EN__", "marketing trends", "B2B sales", "SaaS growth"]
 # arcs: roteiros narrativos do carrossel (sequência de slides por tipo de tema).
 # arcs = """- Arco para NOVIDADE: o que é (capa) → por que importa → como funciona (ilustração) → ... → CTA."""
 # illustration_hint: como descrever o estilo das ilustrações para quem escreve o post.
-# illustration_hint = """no padrão visual da marca: isométrica, blocos na cor de acento, rótulos numerados."""
+# illustration_hint = """no padrão visual da marca: isométrica, blocos na cor de acento, nomes em letra grande."""
 # copy: regras de copy dos slides da marca.
 # copy = """- Capa em forma de pergunta que o público faria.
 # - Nome da marca só no último slide."""
@@ -94,7 +92,7 @@ logo_dark = "logo/logo-dark.svg"
 # font_display_file = "fonts/MinhaDisplay-Regular.otf"
 # cover_photo: false = capa só com texto, no fundo da marca (a foto continua no CTA).
 # cover_photo = false
-# slide_counter: false = sem "01 / 09" no topo e sem barra de progresso (mostra o site no rodapé).
+# slide_counter: false = sem a barra de progresso no rodapé.
 # slide_counter = false
 photo_mood = "PENDENTE"
 

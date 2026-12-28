@@ -26,6 +26,7 @@ log = logging.getLogger(__name__)
 API = "https://api.dev.runwayml.com/v1"
 VERSION = "2024-11-06"
 USD_PER_CREDIT = 0.01
+NAME, SPENT = "Runway", "credits"  # SPENT: unidade do gasto guardado em content["_runway"]
 POLL_S = 5  # a API não atualiza uma tarefa mais rápido que isso
 VIDEO_PROMPT = ("Subtle cinematic camera motion, slow push-in, natural ambient movement, realistic, "
                 "no text, no logos, no cuts, no people appearing.")
@@ -37,6 +38,10 @@ class RunwayError(RuntimeError):
 
 def enabled() -> bool:
     return bool(cfg.runway_api_key)
+
+
+def spent(amount: float) -> str:
+    return f"{amount} créditos"
 
 
 def _headers() -> dict:
@@ -54,19 +59,26 @@ async def _run(path: str, body: dict, timeout_s: int = 600) -> tuple[list[str], 
             raise RunwayError(f"{path}: {r.status_code} {r.text[:300]}")
         task = r.json()
         credits = int((task.get("estimatedCost") or {}).get("credits") or 0)
-        for _ in range(timeout_s // 5):
-            await asyncio.sleep(POLL_S)
+        try:
+            for _ in range(timeout_s // 5):
+                await asyncio.sleep(POLL_S)
+                try:
+                    t = (await http.get(f"{API}/tasks/{task['id']}")).json()
+                except (httpx.HTTPError, ValueError) as ex:  # oscilação: a tarefa (já paga) segue rodando
+                    log.warning("consulta da tarefa do Runway falhou, tentando de novo: %s", ex)
+                    continue
+                status = t.get("status")
+                if status == "SUCCEEDED":
+                    costs.record_usd("runway", credits * USD_PER_CREDIT)
+                    return t.get("output") or [], credits
+                if status in ("FAILED", "CANCELLED"):
+                    raise RunwayError(f"{path}: {t.get('failure') or t.get('failureCode') or status}")
+        except asyncio.CancelledError:  # o humano parou o post
             try:
-                t = (await http.get(f"{API}/tasks/{task['id']}")).json()
-            except (httpx.HTTPError, ValueError) as ex:  # oscilação: a tarefa (já paga) segue rodando
-                log.warning("consulta da tarefa do Runway falhou, tentando de novo: %s", ex)
-                continue
-            status = t.get("status")
-            if status == "SUCCEEDED":
-                costs.record_usd("runway", credits * USD_PER_CREDIT)
-                return t.get("output") or [], credits
-            if status in ("FAILED", "CANCELLED"):
-                raise RunwayError(f"{path}: {t.get('failure') or t.get('failureCode') or status}")
+                await http.delete(f"{API}/tasks/{task['id']}")
+            except httpx.HTTPError as ex:
+                log.warning("cancelamento no Runway falhou: %s", ex)
+            raise
         raise RunwayError(f"{path}: tempo esgotado ({timeout_s}s)")
 
 
@@ -82,8 +94,8 @@ async def _download(url: str, out: Path) -> Path:
     return out
 
 
-def _data_uri(path: Path, width: int = 1080) -> str:
-    """Imagem reduzida em data URI (a API aceita até 5 MB)."""
+def jpeg(path: Path, width: int = 1080) -> bytes:
+    """Imagem reduzida em JPEG (a API do Runway aceita até 5 MB)."""
     from PIL import Image
 
     img = Image.open(path).convert("RGB")
@@ -91,7 +103,11 @@ def _data_uri(path: Path, width: int = 1080) -> str:
         img = img.resize((width, round(img.height * width / img.width)), Image.LANCZOS)
     buf = BytesIO()
     img.save(buf, "JPEG", quality=88)
-    return "data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode()
+    return buf.getvalue()
+
+
+def _data_uri(path: Path) -> str:
+    return "data:image/jpeg;base64," + base64.b64encode(jpeg(path)).decode()
 
 
 def image_prompt(content: dict, variation: str) -> str:

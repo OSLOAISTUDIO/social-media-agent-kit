@@ -72,7 +72,7 @@ async def fake_claude(system, content_, schema, *, model, agent, effort="medium"
                       change_request="Reescreva o slide 2 com o dado principal.")
     if schema is video.VideoPlan:
         assert max_tokens > 16000 and model == "claude-opus-5-5"
-        return schema(needed=True, reason="crescimento fica claro em movimento", eyebrow="Em movimento",
+        return schema(needed=True, reason="crescimento fica claro em movimento",
                       title="O ganho em três passos", body="Cada barra é uma etapa.", html=ANIM)
     raise AssertionError(schema)
 

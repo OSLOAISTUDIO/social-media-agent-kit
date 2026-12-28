@@ -25,6 +25,7 @@ if [[ "$1" == "test" ]]; then
   "$VENV/bin/python" -m tests.test_pipeline
   "$VENV/bin/python" -m tests.test_layouts
   "$VENV/bin/python" -m tests.test_runway
+  "$VENV/bin/python" -m tests.test_higgsfield
   "$VENV/bin/python" -m tests.test_fixes
   exec "$VENV/bin/python" -m tests.test_agents
 fi

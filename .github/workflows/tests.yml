@@ -20,4 +20,5 @@ jobs:
       - run: python -m tests.test_agents
       - run: python -m tests.test_layouts
       - run: python -m tests.test_runway
+      - run: python -m tests.test_higgsfield
       - run: python -m tests.test_pipeline

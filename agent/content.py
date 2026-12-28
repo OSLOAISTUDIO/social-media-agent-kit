@@ -14,6 +14,7 @@ from .models import Captions, EditorialReview, LinkedInPiece, PostContent
 from .render import renderer
 
 log = logging.getLogger(__name__)
+PAID = photos.PAID  # em _save, `photos` é o parâmetro
 
 # Regras de linguagem da marca verificáveis por máquina (brand.toml → [language]).
 LANG = brand.get("language", {})
@@ -28,15 +29,21 @@ ALL_CHECKS = {
 CHECKS = [ALL_CHECKS[k] for k in LANG.get("checks", []) if k in ALL_CHECKS]
 if LANG.get("brand_regex"):
     CHECKS.append((re.compile(LANG["brand_regex"]), LANG.get("brand_regex_msg", "grafia do nome da marca")))
+# Regra fixa do kit: a referência enviada (vídeo, link, texto) é matéria-prima e não aparece na peça
+CHECKS.append((re.compile(r"\b(n?este|n?esse|deste|desse|segundo o|conforme o|de acordo com o|como diz o)\s+"
+                          r"(v[íi]deo|autor|youtuber|apresentador|palestrante|canal do youtube)\b", re.I),
+               "menção à referência (fale do assunto, sem citar vídeo, autor ou canal)"))
+REF_SOURCE = re.compile(r"\bv[íi]deo\b|transcri|texto enviado|youtu\.be|youtube\.com", re.I)
 
-
-META = ("_review", "_reviewer", "_video", "_layout", "_photo", "_layout_note", "_media", "_runway")  # sobrevivem às reescritas e ao render
+META = ("_review", "_reviewer", "_video", "_layout", "_photo", "_layout_note", "_media", "_runway", "_higgsfield")  # sobrevivem às reescritas e ao render
 
 
 def clean(content: dict) -> dict:
     """Remove metadados internos (_render, _pillar...) e o slide animado antes de mandar ao modelo de
     texto (ele não conhece o layout 'motion'; o slide volta ao lugar com video.carry)."""
-    return {k: v for k, v in video.strip(content).items() if not k.startswith("_")}
+    out = {k: v for k, v in video.strip(content).items() if not k.startswith("_")}
+    # posts anteriores à 1.6 ainda guardam os microlabels, que não existem mais nas peças
+    return {**out, "slides": [{k: v for k, v in s.items() if k not in ("eyebrow", "tag")} for s in out["slides"]]}
 
 
 def _banned(text: str) -> list[str]:
@@ -54,7 +61,7 @@ def slugify(text: str) -> str:
 def _texts(content: dict) -> list[tuple[str, str]]:
     out = [("caption_instagram", content["caption_instagram"]), ("caption_linkedin", content["caption_linkedin"])]
     for i, s in enumerate(content["slides"], 1):
-        for k in ("eyebrow", "title", "lead", "body", "tag"):
+        for k in ("title", "lead", "body"):
             if s.get(k):
                 out.append((f"slide {i} {k}", s[k]))
         for it in s.get("items") or []:
@@ -90,6 +97,8 @@ def _structure_problems(content: dict) -> list[str]:
                 "illustration": "visual_brief"}.get(sl["layout"])
         if need and not sl.get(need):
             p.append(f"slide {i} ({sl['layout']}) está sem '{need}'")
+        if REF_SOURCE.search(sl.get("source") or ""):
+            p.append(f"slide {i}: 'source' cita a referência enviada; use a fonte pública do dado ou tire o número e o source")
     # Legendas não citam fontes (as fontes vão para o humano no Telegram).
     for cap in ("caption_instagram", "caption_linkedin"):
         if re.search(r"\bfontes?\s*:", content.get(cap) or "", re.I):
@@ -175,16 +184,27 @@ async def _photos(content: dict, out_dir: Path):
 
 def _carry(new: dict, old: dict, photos_kept: bool = True) -> dict:
     """Layout (e o registro das fotos, se elas foram mantidas) passam para a nova versão do post."""
-    for k in ("_layout", "_layout_note", "_media") + (("_photo", "_runway") if photos_kept else ()):
+    for k in ("_layout", "_layout_note", "_media") + (("_photo", "_runway", "_higgsfield") if photos_kept else ()):
         if k in old:
             new[k] = old[k]
     return new
 
 
+def _brief(topic: dict) -> dict:
+    """Tema para quem escreve. Com referência enviada, sem os links dela: servem só para o humano conferir."""
+    if not topic.get("_refs"):
+        return dict(topic)
+    out = {k: v for k, v in topic.items() if k != "sources"}
+    out["data_points"] = [d["fact"] for d in topic.get("data_points") or []]
+    return out
+
+
 async def create(topic_id: int, media: str = "free") -> int:
-    """media: "runway" (fotos geradas e capa animada no Runway) ou "free" (Pexels/biblioteca e Agent Vídeo)."""
-    t = db.topic(topic_id)
-    topic = t["payload"]
+    """media: "runway" ou "higgsfield" (fotos geradas e capa animada, pagos) ou "free" (Pexels/biblioteca e Agent Vídeo)."""
+    topic = _brief(db.topic(topic_id)["payload"])
+    draft = db.draft(topic_id)
+    if draft.get("content") and draft["media"] == media:  # parou depois da escrita: retoma do render
+        return await _review_post(await _save(topic_id, topic["pillar"], draft["content"], version=1), topic)
     # Revisor, etapa 2: a ideia de como montar o post. O pedido de ajuste vira orientação obrigatória.
     plan_rv = await reviewer.review_plan(topic)
     brief = dict(topic)
@@ -192,8 +212,8 @@ async def create(topic_id: int, media: str = "free") -> int:
         brief["orientacoes_obrigatorias_do_revisor"] = plan_rv["change_request"]
         plan_rv["applied"] = True
     lay = layouts.assign()
-    if media == "runway" and layouts.get("instagram", lay.get("instagram"))["image"] != "photo":
-        # Runway pedido para este post: usa o próximo layout com foto (o rodízio segue dele)
+    if media in PAID and layouts.get("instagram", lay.get("instagram"))["image"] != "photo":
+        # Runway ou Higgsfield pedido para este post: usa o próximo layout com foto (o rodízio segue dele)
         lay["instagram"] = layouts.without_photo("instagram", lay["instagram"], photo=True) or lay["instagram"]
     brief["capa_deste_post"] = layouts.prompt_hint(layouts.get("instagram", lay.get("instagram")))
     topic_json = json.dumps(brief, ensure_ascii=False, indent=1)
@@ -204,6 +224,7 @@ async def create(topic_id: int, media: str = "free") -> int:
     content["_reviewer"] = {"plan": plan_rv} if plan_rv else {}
     content["_layout"] = lay
     content["_media"] = media
+    db.save_draft(topic_id, media=media, content=content)
     post_id = await _save(topic_id, topic["pillar"], content, version=1)
     return await _review_post(post_id, topic)
 
@@ -271,31 +292,31 @@ def linkedin_only(feedback: str) -> bool:
 
 async def revise(post_id: int, feedback: str) -> int:
     old = db.post(post_id)
-    t = db.topic(old["topic_id"])
+    topic = _brief(db.topic(old["topic_id"])["payload"])
     li = layouts.of(old["content"], "linkedin")
     if linkedin_only(feedback) and li and li["format"] != "text":
         # só a peça do LinkedIn é refeita; carrossel, fotos e legendas ficam
         c = {k: v for k, v in old["content"].items() if k != "_render"}
-        new_id = await _save(old["topic_id"], t["payload"]["pillar"], c, old["version"] + 1, photos=old["photos"],
+        new_id = await _save(old["topic_id"], topic["pillar"], c, old["version"] + 1, photos=old["photos"],
                              li_feedback=feedback)
         db.update_post(post_id, status="changes", feedback=feedback)
         return new_id
     about_video = bool(VIDEO_WORDS.search(feedback))
     content = await _ask(prompts.REVISION.format(
-        feedback=feedback, topic=json.dumps(t["payload"], ensure_ascii=False),
+        feedback=feedback, topic=json.dumps(topic, ensure_ascii=False),
         current=json.dumps(clean(old["content"]), ensure_ascii=False)), keep=None if about_video else old["content"])
     content = await _polish(content)
     # Revisão editorial também na nova versão, com as orientações do humano como obrigatórias.
-    content = await _editorial(content, {**t["payload"], "orientacoes_do_humano_obrigatorias": feedback}, rounds=1)
+    content = await _editorial(content, {**topic, "orientacoes_do_humano_obrigatorias": feedback}, rounds=1)
     if about_video:  # o humano falou do vídeo: o Agent Vídeo refaz (ou tira) com a orientação
-        content = await _with_video(content, t["payload"], feedback)
+        content = await _with_video(content, topic, feedback)
     keep_photos = "foto" not in feedback.lower() and "imagem" not in feedback.lower()
     content = _carry(content, old["content"], keep_photos)
-    new_id = await _save(old["topic_id"], t["payload"]["pillar"], content, old["version"] + 1,
+    new_id = await _save(old["topic_id"], topic["pillar"], content, old["version"] + 1,
                          photos=old["photos"] if keep_photos else None)
     # só agora: se algo falhar antes, a versão anterior continua esperando aprovação
     db.update_post(post_id, status="changes", feedback=feedback)
-    return await _review_post(new_id, t["payload"])
+    return await _review_post(new_id, topic)
 
 
 def _caption_problems(c: dict) -> list[str]:
@@ -312,7 +333,7 @@ async def new_captions(post_id: int, direction: str | None = None) -> None:
     p = db.post(post_id)
     c = p["content"]
     t = db.topic(p["topic_id"])
-    base = dict(topic=json.dumps({k: v for k, v in t["payload"].items() if not k.startswith("_")}, ensure_ascii=False),
+    base = dict(topic=json.dumps({k: v for k, v in _brief(t["payload"]).items() if not k.startswith("_")}, ensure_ascii=False),
                 post=json.dumps({"slides": clean(c)["slides"]}, ensure_ascii=False),
                 current=json.dumps({"caption_instagram": c["caption_instagram"],
                                     "caption_linkedin": c["caption_linkedin"]}, ensure_ascii=False),
@@ -372,8 +393,8 @@ async def _save(topic_id: int, pillar: str, content: dict, version: int, photos:
             mp4 = None
         result["video"] = {"index": mi, "mp4": str(mp4)} if mp4 else None
     content.update(meta)
-    if content.get("_media") == "runway" and pics[0] and layouts.of(content, "instagram")["image"] != "none":
-        result["cover_video"] = await _runway_cover(content, pillar, pics, out_dir)
+    if content.get("_media") in PAID and pics[0] and layouts.of(content, "instagram")["image"] != "none":
+        result["cover_video"] = await _paid_cover(content, pillar, pics, out_dir)
     li = layouts.of(content, "linkedin") if "linkedin" in cfg.networks else None
     if li:
         if li["format"] != "text":
@@ -391,20 +412,22 @@ async def _save(topic_id: int, pillar: str, content: dict, version: int, photos:
     return db.add_post(topic_id, content, str(out_dir), [str(p) for p in pics if p], version)
 
 
-async def _runway_cover(content: dict, pillar: str, pics, out_dir: Path) -> dict | None:
-    """Capa animada: vídeo do Runway a partir da foto da capa + camada de texto da capa por cima.
+async def _paid_cover(content: dict, pillar: str, pics, out_dir: Path) -> dict | None:
+    """Capa animada: vídeo do Runway ou do Higgsfield a partir da foto da capa + camada de texto da capa por cima.
     O vídeo cru fica ao lado da foto e é reaproveitado nas versões que mantêm a foto."""
-    rw = content.setdefault("_runway", {"credits": 0})
-    raw = pics[0].with_name(pics[0].stem + "-runway.mp4")
+    media = content["_media"]
+    gen = PAID[media]
+    rw = content.setdefault(f"_{media}", {gen.SPENT: 0})
+    raw = pics[0].with_name(f"{pics[0].stem}-{media}.mp4")
     try:
         if not raw.exists():
-            _, cr = await runway.video_from(pics[0], raw)
-            rw["credits"] = rw.get("credits", 0) + cr
+            _, cr = await gen.video_from(pics[0], raw)
+            rw[gen.SPENT] = rw.get(gen.SPENT, 0) + cr
         layer = await renderer.render_cover_layer(content, pillar, pics, out_dir / "cover-layer.png")
         mp4 = await runway.compose(raw, layer, out_dir / "feed" / "carrossel-01.mp4")
         return {"index": 0, "mp4": str(mp4)}
-    except Exception as ex:  # Runway, render ou ffmpeg: a capa animada é extra
-        log.warning("Runway falhou na capa animada, capa sai como imagem: %s", ex)
+    except Exception as ex:  # gerador, render ou ffmpeg: a capa animada é extra
+        log.warning("%s falhou na capa animada, capa sai como imagem: %s", gen.NAME, ex)
         rw["error"] = str(ex)
         return None
 
@@ -458,7 +481,7 @@ def next_layout(c: dict) -> dict | None:
 
 async def switch_layout(post_id: int, media: str | None = None) -> int:
     """Botão Trocar layout: próximo layout do rodízio do Instagram, sem reescrever o texto.
-    media="free": tira o post do Runway, para a troca não gastar créditos."""
+    media="free": tira o post do gerador pago, para a troca não gastar créditos."""
     async def change(c, _):
         cur = layouts.of(c, "instagram")["id"]
         nxt = layouts.following("instagram", cur)
@@ -485,7 +508,7 @@ async def own_photo(post_id: int, path: Path) -> int | None:
 
     async def change(c, _):
         c["_layout"] = {**(c.get("_layout") or {}), "instagram": lay}
-        c["_media"] = "free"  # a foto enviada não vai para o Runway (não anima nem gasta créditos)
+        c["_media"] = "free"  # a foto enviada não vai para o gerador pago (não anima nem gasta créditos)
         c.pop("_layout_note", None)
         info = c.get("_photo") or {}
         mine = {"slot": "capa", "source": "Telegram", "author": "enviada por você", "author_url": "", "page_url": ""}

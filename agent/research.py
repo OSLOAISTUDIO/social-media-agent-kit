@@ -14,7 +14,7 @@ import httpx
 
 from . import apify, db, llm, metrics, prompts, references
 from .config import brand, cfg
-from .models import ResearchResult, TopicProposal
+from .models import ReferenceDigest, ResearchResult, TopicProposal
 
 log = logging.getLogger(__name__)
 
@@ -104,6 +104,7 @@ def _urls(text: str) -> list[str]:
 
 
 YT_RX = re.compile(r"(?:youtube\.com/(?:watch\?(?:[^#\s]*&)?v=|shorts/|live/|embed/)|youtu\.be/)([A-Za-z0-9_-]{11})")
+YT_TIMEOUT_S = 60
 YT_LANGS = ["pt", "pt-BR", "en", "es"]
 
 
@@ -155,7 +156,12 @@ async def _youtube(client: httpx.AsyncClient, url: str, video_id: str, limit: in
     except Exception:
         pass
     head = f"[{url}] Vídeo do YouTube: {title or video_id}" + (f" · canal {author}" if author else "")
-    text = await asyncio.to_thread(_yt_transcript, video_id) or await _yt_transcript_apify(url)
+    try:  # a biblioteca não tem limite de tempo próprio
+        text = await asyncio.wait_for(asyncio.to_thread(_yt_transcript, video_id), YT_TIMEOUT_S)
+    except TimeoutError:
+        log.warning("transcrição direta do YouTube passou de %ds", YT_TIMEOUT_S)
+        text = None
+    text = text or await _yt_transcript_apify(url)
     if not text:
         return (f"{head}. A transcrição não está acessível: abra este vídeo pela busca na web "
                 "(título, descrição, matérias sobre ele) e não invente o conteúdo."), False
@@ -242,9 +248,35 @@ DIRECTION_MARK = "\n\nDirecionamento do humano (obrigatório): "
 BRIEF_MARK = "(pedido) "
 
 
+# Separa o pedido da transcrição de um vídeo enviado como arquivo
+VIDEO_MARK = "\n\nTRANSCRIÇÃO DO VÍDEO ENVIADO:\n"
+# shortcut: até 120 mil caracteres de referência (umas 2 h de vídeo); acima disso, resumir por partes
+REF_CHARS = 120_000
+
+
 def is_reference(request: str | None) -> bool:
-    return bool(request) and (bool(_urls(request)) or (
+    return bool(request) and (bool(_urls(request)) or VIDEO_MARK in request or (
         not request.startswith(BRIEF_MARK) and len(request.split(DIRECTION_MARK)[0]) >= REF_TEXT_MIN))
+
+
+def _ask_only(request: str) -> str:
+    """O pedido em si, sem o texto de referência colado junto (ele já vai no resumo)."""
+    head, mark, direction = request.partition(DIRECTION_MARK)
+    return head.split(VIDEO_MARK)[0][:1500] + mark + direction
+
+
+async def digest(raw: str, request: str) -> str:
+    """Lê a referência inteira uma vez e guarda só o que o post usa: assunto, contexto, importância, o que é e como
+    aplicar. Um vídeo longo deixa de viajar cru em todas as etapas seguintes."""
+    try:
+        d = await llm.structured(prompts.ROLE, prompts.DIGEST.format(request=_ask_only(request), references=raw), ReferenceDigest)
+    except Exception as ex:  # sem resumo, segue com o começo do material, como antes
+        log.warning("resumo da referência falhou: %s", ex)
+        return raw[:12000]
+    facts = [f"- {f.fact} ({'fonte pública: ' + f.public_source if f.public_source else 'sem fonte pública'})" for f in d.facts]
+    return "\n".join([f"Assunto: {d.subject}", f"Contexto: {d.context}", f"Por que importa: {d.importance}",
+                      f"O que é: {d.what_it_is}", "Como aplicar:", *[f"- {x}" for x in d.how_to_apply], "Fatos:", *facts,
+                      f"Não entra no post: {'; '.join(d.promoted) or '-'}"])
 
 
 async def research(n: int = MIN_CANDIDATES, direction: str | None = None,
@@ -257,12 +289,18 @@ async def research(n: int = MIN_CANDIDATES, direction: str | None = None,
                só é liberada para abrir links que não puderam ser lidos direto).
     """
     if is_reference(request):
-        links, unread = await read_links(request)
-        references = links + ("\n\nTEXTO ENVIADO PELO HUMANO:\n" + request if len(request.split(DIRECTION_MARK)[0]) >= REF_TEXT_MIN else "")
+        links, unread = await read_links(request, REF_CHARS)
+        pasted = VIDEO_MARK in request or len(request.split(DIRECTION_MARK)[0]) >= REF_TEXT_MIN
+        references = links + ("\n\nTEXTO ENVIADO PELO HUMANO:\n" + request if pasted else "")
+        if pasted or unread < len(_urls(request)):  # há o que resumir (link que não abriu vira só uma nota)
+            notes = [p for p in links.split("\n\n") if "pela busca na web" in p and len(p) < 700]
+            references = "\n\n".join([await digest(references, request), *notes])
+        heads = "\n".join(p.split("\n")[0][:300] for p in links.split("\n\n") if p.startswith("[http"))
         web_note = ("Alguns links não puderam ser lidos direto: use a busca na web SOMENTE para abrir esses "
                     "links, nunca para buscar outras fontes." if unread else "Não use busca na web.")
-        prompt = prompts.RESEARCH_REFS.format(web_note=web_note, request=request,
-                                              references=references.strip() or "(apenas o pedido acima)", n=n)
+        prompt = prompts.RESEARCH_REFS.format(web_note=web_note, request=_ask_only(request),
+                                              references=references.strip() or "(apenas o pedido acima)", n=n,
+                                              links=heads or "(texto enviado)")
         res = await llm.structured(prompts.base_instructions(), prompt, ResearchResult, web=bool(unread))
         res.candidates = res.candidates[:n]
         for cand in res.candidates:

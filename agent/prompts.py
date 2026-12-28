@@ -33,6 +33,13 @@ Regras inegociáveis:
 - Só use números que tenham fonte pública verificável; cite a URL. Nunca invente dado.
 - Se não houver número confiável, use layout textual (statement/list) em vez de inventar.
 - Português do Brasil, {V['language_label']} (abaixo). {V.get('style_rules', '')}
+- Nunca use microlabels em nenhuma peça (carrossel, peça única, stories, PDF do LinkedIn): nada de rótulo miúdo ou em
+  caixa alta acima do título, tag, categoria, contador de slide, "arraste" ou assinatura de rodapé. Vale mesmo que algum
+  documento ou exemplo da marca mostre um. Não simule um rótulo dentro de title, lead ou body, e não peça um na revisão.
+- Referência enviada pelo humano (vídeo, link, arquivo ou texto) é só matéria-prima: a peça é sobre o ASSUNTO, nunca sobre
+  a referência. Trate o contexto do que está sendo falado, por que importa, o que é e como aplicar. Não cite, credite,
+  resenhe nem mencione o vídeo, o canal, o autor, quem fala ou o link em slide, "source", legenda ou tweet. Produto, curso
+  ou serviço que a própria referência divulga fica de fora, a não ser que o humano peça um post sobre ele.
 """ + "".join(f"- {r}\n" for r in V.get("rules", []))
 
 
@@ -126,8 +133,7 @@ CONTENT = """Crie o post completo (carrossel + legendas) para o tema aprovado ab
 {design}
 
 # Layouts disponíveis
-- cover: SEMPRE o primeiro. tag (ex.: "Em alta", "Lançamento", "Novo dado"), eyebrow (assunto),
-  title (display, até ~45 caracteres, pode usar "\\n" para quebrar em 2 linhas), lead (até ~140 caracteres).
+- cover: SEMPRE o primeiro. title (display, até ~45 caracteres, pode usar "\\n" para quebrar em 2 linhas), lead (até ~140 caracteres).
 - big_number: title (H2, até ~55 caracteres), big (número curto: "−29%", "3×", "US$ 4 bi"),
   body (o que o número significa, até ~120 caracteres), source.
 - metrics: title, 2 ou 3 metrics (value curto + label até ~40 caracteres), body opcional, source.
@@ -141,11 +147,12 @@ CONTENT = """Crie o post completo (carrossel + legendas) para o tema aprovado ab
   antes e depois, framework em etapas, matriz 2×2 ou linha do tempo. Campos: title (H2), visual_brief
   (o que a ilustração mostra, com riqueza: camadas ou blocos em vista isométrica, quais elementos
   têm destaque na cor de acento da marca, ícones de cada etapa, mini gráficos ou números quando ajudarem; 3 a 5 frases),
-  visual_labels (3 a 5 rótulos laterais exatos em PT-BR, no máximo 3 palavras cada, um por camada/etapa),
+  visual_labels (3 a 5 nomes exatos em PT-BR, no máximo 3 palavras cada, um por camada/etapa, com só a
+  primeira letra maiúscula e sem número; saem em letra grande ao lado do desenho),
   body opcional (legenda curta abaixo da imagem).
   A imagem é desenhada pelo ChatGPT Images 2 """ + esc(C.get("illustration_hint", "no padrão visual da marca.")) + """
   Nunca peça pessoas, rostos ou cenas fotográficas.
-- cta: SEMPRE o último. eyebrow "Obrigado por ler até aqui", title (convite para conhecer a """ + esc(BRAND_NAME) + """
+- cta: SEMPRE o último. title (convite para conhecer a """ + esc(BRAND_NAME) + """
   ligado ao tema, até ~60 caracteres), lead (como a """ + esc(BRAND_NAME) + """ ajuda nesse contexto, até ~140 caracteres).
   O template adiciona o botão \"""" + esc(I["cta_button"]) + """\" e os pilares da marca.
 
@@ -161,13 +168,14 @@ CONTENT = """Crie o post completo (carrossel + legendas) para o tema aprovado ab
        if COPY_RULES else "") + """
 # Estrutura
 - 7 a 9 slides no total: cover, 5 a 7 de conteúdo (um deles o illustration), cta.
-- eyebrow dos slides de conteúdo: só o rótulo do tema ("Adoção", "Custo"); o número é automático.
 - Uma ideia por slide, no máximo 3 métricas por slide. Varie os layouts.
 """ + esc(C.get("arcs", "")) + """
 - Todo slide com número precisa de "source" no formato "Fonte: Veículo, ano."
 - Use search_brand_files / read_brand_file se quiser trazer cases, metodologia ou oferta reais da """ + esc(BRAND_NAME) + """.
-- Se o tema tiver "_refs" (referências enviadas pelo humano), use SOMENTE essas referências: nenhum
-  dado, fato ou fonte de fora delas.
+- Se o tema tiver "_refs" (resumo do material que o humano enviou), ele é a única base de fatos. Explique o assunto com
+  as suas palavras: contexto, por que importa, o que é e como aplicar. Pode explicar um conceito conhecido; não pode
+  trazer dado novo. Número só entra se "_refs" disser a fonte pública dele, e "source" cita essa fonte. Sem fonte
+  pública, sem número e source = null. O que está em "Não entra no post" não aparece em lugar nenhum.
 
 # Legendas
 - caption_instagram: curta, direta, não preguiçosa, no tom viral sem apelação. 1 frase de abertura
@@ -198,7 +206,8 @@ aprovação humana. O padrão é ALTO: só aprove o que você publicaria no perf
 2. Clareza e progressão: uma ideia por slide, sequência lógica, nada repetido, nada genérico.
 3. Utilidade prática: o leitor sai sabendo o que fazer com isso, com exemplos concretos.
 4. Precisão: todo número e fato bate com as fontes do tema; nada inventado; fontes nos slides com dado.
-   Se o tema tiver "_refs", qualquer fato de fora dessas referências reprova.
+   Se o tema tiver "_refs", reprova: dado de fora delas, qualquer menção à referência (vídeo, canal, autor, link) e
+   post que fala da referência ou do produto que ela divulga em vez de explicar o assunto e como aplicar.
 5. Linguagem: segue o tom de voz da marca, clara, sem jargão desnecessário; respeita o """ + esc(V["language_label"]) + """
    (""" + esc(V.get("style_rules", "")) + """).
 6. Ilustração: o visual_brief descreve uma ilustração rica no padrão visual da marca (camadas, ícones,
@@ -248,6 +257,8 @@ INTENT = """Classifique a mensagem do humano para o agente de social media da ""
 - new_post: pede um post novo sobre algum assunto, ou envia um link, vídeo ou texto de referência
   (ex.: "faz um post sobre X", "post sobre este vídeo: https://youtu.be/...").
 - direction: dá direcionamento para a pesquisa da semana (ex.: "foca em X", "quero algo sobre Y").
+- stop: pede para parar, interromper, pausar, cancelar ou desistir do que o agente está fazendo agora (ex.: "para tudo",
+  "pode parar esse post", "esquece, não quero mais"). Pedido de post ou de ajuste que só usa essas palavras não é stop.
 - other: qualquer outra coisa.
 brief: o pedido limpo, em uma frase.
 
@@ -265,17 +276,33 @@ futuro mais próximo; sem horário informado, use {default_time}; "manhã" = 09:
 "tarde" = 15:00, "fim do dia"/"noite" = 18:00. Se não houver dia/horário reconhecível, ok=false."""
 
 
-RESEARCH_REFS = """O humano enviou as referências abaixo (links, vídeos e/ou texto). Use SOMENTE estas
-referências como base e como fonte: não pesquise nem cite outras fontes e não traga dados de fora delas.
+DIGEST = """O humano enviou o material abaixo (transcrição de vídeo, página ou texto) como matéria-prima para um post. Leia
+tudo e extraia o que serve ao post: o assunto, o contexto do que está sendo falado, por que importa, o que é e como aplicar.
+Se o material é uma divulgação, o assunto é o problema e a prática por trás dela, não o produto. Não traga nada de fora.
+
+# Pedido do humano
+{request}
+
+# Material
+{references}"""
+
+
+RESEARCH_REFS = """O humano enviou um material como matéria-prima (resumido abaixo). Use SOMENTE ele como base: não pesquise
+outras fontes e não traga dados de fora. O post é sobre o ASSUNTO, não sobre o material.
 {web_note}
 
 # Pedido do humano
 {request}
 
-# Conteúdo das referências
+# Resumo do material
 {references}
 
-Tarefa: devolva exatamente {n} candidatos, ângulos diferentes para um post baseado nessas referências.
+# Links enviados (só para os campos sources e source_url)
+{links}
+
+Tarefa: devolva exatamente {n} candidatos, ângulos diferentes sobre o assunto do material. title, headline,
+synopsis, narrative e outline nunca mencionam vídeo, canal, autor nem o que está em "Não entra no post" (salvo se o pedido
+do humano for sobre isso).
 Para cada um:
 - angle: Novidade, Aplicação prática, Tendência, Dados e pesquisa ou Mercado (o que melhor descreve o ângulo).
 - why_now: por que este conteúdo importa para o público da marca agora.
@@ -284,9 +311,10 @@ Para cada um:
 - practical_uses: 2 a 4 aplicações práticas concretas para o público da marca.
 - narrative: a pegada narrativa do post (gancho da capa, formato, tom), na voz """ + esc(BRAND_NAME) + """.
 - synopsis: o que o post vai trabalhar e qual leitura a """ + esc(BRAND_NAME) + """ traz, 3 a 5 frases.
-- outline: roteiro slide a slide (capa, 5 a 7 slides de conteúdo incluindo 1 ilustração, CTA).
+- outline: roteiro slide a slide (capa, 5 a 7 slides de conteúdo incluindo 1 ilustração, CTA), passando por contexto,
+  por que importa, o que é e como aplicar.
 - pillar: exatamente um destes pilares da """ + esc(BRAND_NAME) + """: """ + esc("; ".join(PILLAR_NAMES)) + """.
-- sources: SOMENTE as referências enviadas (nome = título do link ou do vídeo; url = o link enviado).
+- sources: para o humano conferir no Telegram, SOMENTE as referências enviadas (nome = título do link ou do vídeo; url = o link enviado).
 - scores: momentum, novelty, relevance, ownability (0 a 10), com honestidade."""
 
 
@@ -334,9 +362,9 @@ para o negócio. Mesmo tema e mesmos fatos, outra forma: menos peças, mais dens
 
 LINKEDIN_CHART = {
     True: "\n# Gráfico (chart)\nA capa é um infográfico: monte chart com 3 a 6 itens COMPARÁVEIS (mesma unidade) tirados "
-          "dos números do post, com fonte, do maior para o menor; kicker em caixa alta curta. Sem 3 números "
+          "dos números do post, com fonte, do maior para o menor. Sem 3 números "
           "comparáveis com fonte, chart = null (a capa destaca o dado ou a ideia principal da 1ª página).",
-    False: "\nchart = null neste layout. kicker em caixa alta curta.",
+    False: "\nchart = null neste layout.",
 }
 
 LINKEDIN_FORMATS = {

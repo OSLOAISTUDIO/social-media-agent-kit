@@ -12,6 +12,7 @@ Se o Claude não estiver configurado ou falhar, o fluxo segue sem o revisor (nun
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import re
@@ -214,6 +215,10 @@ async def screen_topics(res: ResearchResult, refs: str | None = None) -> tuple[R
     if not check:
         return res, [None] * len(res.candidates)
     by_idx = {c.index: c for c in check.checks}
+    # os ajustes saem juntos: um por vez, a pesquisa ficava minutos a mais em silêncio
+    todo = [i for i in range(1, len(res.candidates) + 1)
+            if (c := by_idx.get(i)) and c.verdict == "ajustar" and c.change_request]
+    fixes = dict(zip(todo, await asyncio.gather(*(_fix_topic(res.candidates[i - 1], by_idx[i], refs) for i in todo))))
     kept, dropped = [], []
     for i, cand in enumerate(res.candidates, 1):
         c = by_idx.get(i)
@@ -222,10 +227,8 @@ async def screen_topics(res: ResearchResult, refs: str | None = None) -> tuple[R
             continue
         note = {"verdict": c.verdict, "theme_fit": c.theme_fit, "sources_ok": c.sources_ok,
                 "issues": c.issues[:4], "applied": False}
-        if c.verdict == "ajustar" and c.change_request:
-            fixed = await _fix_topic(cand, c, refs)
-            if fixed:
-                cand, note["applied"] = fixed, True
+        if fixes.get(i):
+            cand, note["applied"] = fixes[i], True
         (dropped if c.verdict == "descartar" else kept).append((c.theme_fit, cand, note))
     # aprovados/ajustados primeiro (mais alinhados ao tema na frente); descartados só se faltar opção
     kept.sort(key=lambda x: -x[0])
@@ -286,7 +289,7 @@ async def review_post(content: dict, topic: dict, images: list, linkedin: list |
     feed = images[:10 - min(len(li), 3)]
     for img in feed:
         try:
-            blocks.append(claude.image_block(img))
+            blocks.append(await asyncio.to_thread(claude.image_block, img))
         except Exception as ex:
             log.warning("imagem para o revisor falhou (%s): %s", img, ex)
     if li:
@@ -295,7 +298,7 @@ async def review_post(content: dict, topic: dict, images: list, linkedin: list |
                                                + json.dumps(content.get("_linkedin") or {}, ensure_ascii=False)})
         for img in li[:3]:
             try:
-                blocks.append(claude.image_block(img))
+                blocks.append(await asyncio.to_thread(claude.image_block, img))
             except Exception as ex:
                 log.warning("imagem do LinkedIn para o revisor falhou (%s): %s", img, ex)
     return await _call(blocks, PostCheck)

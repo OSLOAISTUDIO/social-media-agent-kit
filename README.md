@@ -28,7 +28,7 @@ Segunda 09:00  "Quantos posts esta semana?"  [1] a [5] [Nenhum]
 Tema?          "Quer indicar algum tema?"  [Indicar um tema] [Pode pesquisar]
                · geral (um assunto ou ângulo para a semana) → vira o direcionamento da pesquisa
                · específico ("Título · https://...", página ou vídeo do YouTube) ou texto colado →
-                 o post usa SOMENTE essas referências ("Seu tema"), sem buscar outras fontes
+                 o post usa SOMENTE essas referências ("Seu tema"), sem buscar outras fontes nem citá-las
       │
 Revisor        Afina o pedido ou direcionamento antes de pesquisar (Claude Sonnet)
       │
@@ -42,8 +42,8 @@ Revisor        Classifica: dentro do tema-macro? o que a pesquisa diz está nas 
 Telegram       Tema com: por que agora, dados com fonte, aplicações práticas, pegada narrativa,
                sinopse, roteiro, pilar e parecer do Revisor. [Aprovar] [Outra ideia] [Direcionar]
       │
-Runway?        Com RUNWAY_API_KEY: [Gerar com Runway] (fotos geradas + capa animada, pago) ou
-               [Seguir com o free] (fotos do Pexels/da marca e o Agent Vídeo)
+Imagens?       Com RUNWAY_API_KEY e/ou HIGGSFIELD_API_KEY: [Gerar com Runway] [Gerar com Higgsfield]
+               (fotos geradas + capa animada, pagos) ou [Seguir com o free] (Pexels/da marca e o Agent Vídeo)
       │
 Revisor        Revisa a ideia de como montar o post (o ajuste vira orientação da escrita)
       │
@@ -80,10 +80,12 @@ a cota da semana um pouco por dia (todo dia às `X_TIME`), a partir dos temas pe
 passa pelo Revisor e por você: [Aprovar] [Outro tweet] [Direcionar] [Descartar], depois postar agora,
 próximo horário do X ou dia e horário livres. Publica pelo canal do X no Buffer.
 
-**Referências enviadas.** Quando o pedido traz um link, um vídeo do YouTube ou um texto de
+**Referências enviadas.** Quando o pedido traz um link, um vídeo (do YouTube ou o arquivo, até 20 MB) ou um texto de
 referência colado (a partir de ~280 caracteres), o agente usa **somente** esse material: não coleta
 tendências nem pesquisa outras fontes, e a revisão editorial reprova qualquer fato de fora dele. A
-busca na web só é usada para abrir um link que não pôde ser lido direto.
+busca na web só é usada para abrir um link que não pôde ser lido direto. A referência é matéria-prima: o post explica
+o assunto (contexto, por que importa, o que é e como aplicar) e não cita o vídeo, o canal, o autor nem o que ele divulga.
+O material é lido inteiro uma vez e vira um resumo, então vídeo longo não atrasa as etapas seguintes.
 
 **YouTube.** Links de vídeo (youtube.com/watch, youtu.be, shorts, live) são lidos pela transcrição,
 com título e canal. Se o YouTube bloquear a leitura direta (comum em servidores na nuvem) e houver
@@ -101,12 +103,16 @@ com título e canal. Se o YouTube bloquear a leitura direta (comum em servidores
 | `/pendentes` | Reenvia prévia e botões de posts esperando aprovação |
 | `/calendario` | Agendados e vagas livres dos próximos 14 dias |
 | `/resultados` | Posts que renderam mais (métricas do Buffer), que também orientam a pesquisa de temas |
-| `/cancelar` | Para a pesquisa ou criação em curso e a pergunta em aberto (publicação em curso não para) |
+| `/cancelar` | Para a pesquisa ou criação em curso e a pergunta em aberto (publicação em curso não para). Escrever "parar" faz o mesmo |
 | `/verificar` | Confere se o último post saiu em todas as redes |
 | `/x` | Frente X: modo, tweets por semana, linguagem, tom e "gerar um tweet agora" |
 | `/tweet <assunto>` | Tweet de opinião sobre um assunto |
 
 Em grupo, o bot só lê comandos e respostas às mensagens dele; o resto da conversa é ignorado.
+
+**Parar no meio.** Escreva "parar", "cancela", "pausa"... enquanto o agente trabalha. Ele interrompe tudo e, se havia um
+post em criação, pergunta: [Manter rascunho (30 min)] ou [Excluir do banco]. O rascunho continua de onde parou; passados
+30 minutos, é apagado do banco.
 
 **Voz e foto.** Uma mensagem de voz vale como texto em qualquer pedido ou resposta: o bot mostra o que entendeu e
 segue. Para usar uma foto sua na capa, toque em [Enviar foto] na prévia ou mande a foto (de preferência como
@@ -166,6 +172,14 @@ Se o layout da vez não usa foto, o post vai no próximo layout com foto. A pré
 gastos e o custo entra como "Runway". Sem crédito ou com falha, a parte que falhou sai no free, com
 aviso. Modelos: `RUNWAY_IMAGE_MODEL` e `RUNWAY_VIDEO_MODEL`.
 
+## Higgsfield (opcional, pago)
+
+Com `HIGGSFIELD_API_KEY` (conta da empresa em console.higgsfield.ai, no formato `id:segredo`), a mesma pergunta
+ganha o botão **Gerar com Higgsfield**. A entrega é igual à do Runway: fotos de capa e CTA feitas para o conteúdo e
+capa em vídeo no carrossel. Funciona sozinho ou junto com o Runway. A prévia mostra o gasto em dólar, pela estimativa
+da API do Higgsfield. Com falha ou sem saldo, a parte que falhou sai no free, com aviso. Modelos:
+`HIGGSFIELD_IMAGE_MODEL` e `HIGGSFIELD_VIDEO_MODEL`.
+
 ## Pesquisa: do curto prazo ao macro
 
 O padrão é neutro: últimos 7 dias, sempre dentro do tema-macro, com o ranking por tração (40%),
@@ -186,7 +200,7 @@ No `apify_sources.json`, aumente as janelas: Google Trends `"timeRange": "today 
 Também opcionais: `[content] copy` e `captions` (regras de texto da marca, que prevalecem sobre as
 genéricas e entram na revisão editorial) e, em `[visual]`, `font_display`/`font_display_file`
 (fonte de títulos e números), `cover_photo = false` (capa só com texto) e `slide_counter = false`
-(sem contador de slides). Exemplos comentados em `brands/_template/brand.toml`.
+(sem a barra de progresso). Exemplos comentados em `brands/_template/brand.toml`.
 
 ## Rodar local
 

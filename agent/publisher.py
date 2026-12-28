@@ -10,6 +10,7 @@ Buffer (API GraphQL, inclusa no plano gratuito):
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import shutil
@@ -113,6 +114,11 @@ def to_jpeg(png: Path, width: int | None = 1080) -> Path:
             img = img.resize((width, round(img.height * width / img.width)), Image.LANCZOS)
         img.save(jpg, "JPEG", quality=95, subsampling=0, optimize=True, progressive=True)
     return jpg
+
+
+async def to_jpegs(files: list, width: int | None = 1080) -> list[Path]:
+    """to_jpeg fora do laço de eventos: converter 18 peças em 2× deixaria o bot sem responder."""
+    return [await asyncio.to_thread(to_jpeg, Path(f), width) for f in files]
 
 
 async def upload(client: httpx.AsyncClient, path: Path, key: str) -> str:
@@ -422,7 +428,7 @@ async def _upload_linkedin(st: httpx.AsyncClient, p: dict, prefix: str) -> tuple
     c = p["content"]
     if li := c["_render"].get("linkedin"):
         # Peça própria do LinkedIn ([linkedin] no brand.toml): documento, imagem única ou só texto
-        urls = [await upload(st, j, f"{prefix}/linkedin/{j.name}") for j in (to_jpeg(Path(f), None) for f in li["images"])]
+        urls = [await upload(st, j, f"{prefix}/linkedin/{j.name}") for j in await to_jpegs(li["images"], None)]
         pdf_url = None
         if cfg.publisher == "buffer" and li.get("pdf") and Path(li["pdf"]).exists():
             pdf_url = await upload(st, Path(li["pdf"]), f"{prefix}/linkedin/linkedin.pdf")
@@ -437,7 +443,7 @@ async def _upload_linkedin(st: httpx.AsyncClient, p: dict, prefix: str) -> tuple
             await make_pdf(feed, Path(p["render_dir"]) / f"{c['slug']}.pdf")
         pdf_url = await upload(st, pdf, f"{prefix}/{pdf.name}")
     # Se o LinkedIn recusar o PDF, as imagens vão na resolução máxima (2160 px)
-    return [await upload(st, j, f"{prefix}/linkedin/{j.name}") for j in (to_jpeg(f, None) for f in feed)], pdf_url
+    return [await upload(st, j, f"{prefix}/linkedin/{j.name}") for j in await to_jpegs(feed, None)], pdf_url
 
 
 async def publish(post_id: int, when: datetime, now: bool = False) -> dict:
@@ -454,8 +460,8 @@ async def publish(post_id: int, when: datetime, now: bool = False) -> dict:
     prefix = f"{datetime.now():%Y%m%d}-{post_id:04d}-{c['slug']}"
 
     async with httpx.AsyncClient(timeout=120) as st:
-        feed_urls = [await upload(st, j, f"{prefix}/feed/{j.name}") for j in map(to_jpeg, feed)]
-        story_urls = [await upload(st, j, f"{prefix}/storie/{j.name}") for j in map(to_jpeg, story)]
+        feed_urls = [await upload(st, j, f"{prefix}/feed/{j.name}") for j in await to_jpegs(feed)]
+        story_urls = [await upload(st, j, f"{prefix}/storie/{j.name}") for j in await to_jpegs(story)]
         li_urls, pdf_url = await _upload_linkedin(st, p, prefix) if "linkedin" in cfg.networks else (None, None)
         # Slide animado do Agent Vídeo: MP4 no lugar da imagem estática do carrossel do Instagram
         video = []
@@ -528,9 +534,9 @@ async def retry_failed(post_id: int, labels: list[str]) -> list[dict]:
     c = p["content"]
     out = p["metricool"]
     labels = [x for x in labels if x in ("Instagram feed", "LinkedIn") or x.startswith("Story ")]
-    feed = [to_jpeg(Path(x)) for x in c["_render"]["feed"]]
+    feed = await to_jpegs(c["_render"]["feed"])
     story_all = [Path(x) for x in c["_render"]["story"]]
-    story = [to_jpeg(story_all[i]) for i in story_indices(c, len(story_all))]
+    story = await to_jpegs([story_all[i] for i in story_indices(c, len(story_all))])
     prefix = f"{datetime.now():%Y%m%d%H%M}-{post_id:04d}-{c['slug']}-retry"
     when = datetime.fromisoformat(out["when"]) if out.get("when") and not out.get("now") else None
 

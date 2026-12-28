@@ -2,6 +2,35 @@
 
 Para atualizar uma instalação existente: [UPDATE.md](UPDATE.md) (em resumo, `./scripts/update.sh`).
 
+## 1.6.0 · 2026-12-28
+
+**Vídeo longo sem travar, referência só como contexto, Higgsfield, parar por mensagem e fim dos microlabels.**
+
+Novidades
+- **Higgsfield** (opcional, pago), além do Runway: com `HIGGSFIELD_API_KEY`, aprovar um tema mostra também
+  [Gerar com Higgsfield] (fotos geradas e capa animada). O gasto aparece na prévia.
+- **Pare por mensagem**: no meio de uma pesquisa ou criação, escreva "parar", "cancela", "pausa", "esquece"... e o agente
+  interrompe tudo. Depois pergunta: [Manter rascunho (30 min)] ou [Excluir do banco]. O rascunho continua de onde parou, sem
+  escrever de novo; passado o prazo, sai do banco. Publicação que já começou segue até o fim.
+- **Vídeo como arquivo**: mande o próprio vídeo (até 20 MB) ou um vídeo redondo; o agente transcreve e usa como referência.
+
+Mudanças
+- **Referência é matéria-prima**: vídeo, link ou texto enviado não é citado nem creditado no post. O conteúdo explica o
+  assunto: contexto, por que importa, o que é e como aplicar. O que a referência divulga fica de fora, a não ser que você
+  peça um post sobre isso. A fonte dela aparece só para você, no Telegram.
+- **Sem microlabels** em carrossel, stories, peça única e PDF do LinkedIn: saem contador, "arraste", rótulo acima do título,
+  etiqueta e rodapé pequeno. Vale também para os layouts próprios da marca (`.micro`, `.eyebrow`, `.kicker`, `.tag`).
+
+Sem timeout
+- Vídeo longo é lido inteiro uma vez e vira um resumo; a transcrição não acompanha mais cada etapa.
+- Tarefa de mais de 2 minutos mostra que está andando, em uma mensagem que se atualiza e some no fim.
+- Prévia em imagens leves; se o álbum não passar, vai foto a foto. Converter imagens não trava mais o bot.
+- Clique em botão antigo ou com rede ruim não se perde. Servidor lento não derruba mais o render.
+- Reinício no meio (um deploy, por exemplo) avisa o que parou e oferece continuar.
+
+Depois de atualizar: nada obrigatório. Variáveis novas, todas opcionais: `HIGGSFIELD_API_KEY`, `HIGGSFIELD_IMAGE_MODEL` e
+`HIGGSFIELD_VIDEO_MODEL`. Se a marca tem layouts próprios (`brands/<slug>/layouts`), veja as amostras: os microlabels somem.
+
 ## 1.5.0 · 2026-12-22
 
 **Aprende com os resultados, aceita voz e foto, e cerca de 38 correções.** Inclui a 1.4.1.

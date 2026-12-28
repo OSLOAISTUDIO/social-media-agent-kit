@@ -23,7 +23,7 @@ CREATE TABLE IF NOT EXISTS topics (
   origin TEXT NOT NULL DEFAULT 'weekly',-- weekly | request
   batch TEXT,                           -- linhagem de propostas (rodada de pesquisa + substitutas)
   brief TEXT,                           -- pedido/direcionamento que gerou a rodada
-  status TEXT NOT NULL,                 -- backlog | proposed | rejected | approved
+  status TEXT NOT NULL,                 -- backlog | proposed | rejected | approved | deleted
   title TEXT NOT NULL,
   payload TEXT NOT NULL,                -- JSON completo da proposta
   created_at TEXT NOT NULL
@@ -32,7 +32,7 @@ CREATE TABLE IF NOT EXISTS posts (
   id INTEGER PRIMARY KEY,
   topic_id INTEGER NOT NULL,
   version INTEGER NOT NULL DEFAULT 1,
-  status TEXT NOT NULL,                 -- review | changes | superseded | approved | published | failed
+  status TEXT NOT NULL,                 -- review | changes | superseded | approved | published | failed | deleted
   content TEXT NOT NULL,                -- JSON: slides + legendas
   render_dir TEXT,
   feedback TEXT,
@@ -49,7 +49,8 @@ CREATE TABLE IF NOT EXISTS chat_state (
 );
 CREATE TABLE IF NOT EXISTS costs (
   id INTEGER PRIMARY KEY,
-  kind TEXT NOT NULL,                   -- research (ref = batch) | post (ref = post id) | tweet (ref = tweet id)
+  kind TEXT NOT NULL,                   -- research (ref = batch) | post (ref = post id) | tweet (ref = tweet id) |
+                                        -- draft (ref = topic id: criação que parou antes do post)
   ref TEXT NOT NULL,
   usd REAL NOT NULL,
   detail TEXT,                          -- JSON: chamadas, tokens, buscas, imagens, agents (custo por agente)
@@ -74,6 +75,13 @@ CREATE TABLE IF NOT EXISTS metrics (
   post_id INTEGER PRIMARY KEY,
   data TEXT NOT NULL,                   -- JSON: {rede: {métrica: valor}} (agent/metrics.py)
   updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS drafts (
+  topic_id INTEGER PRIMARY KEY,         -- criação começada e ainda sem post pronto (ou parada pelo humano)
+  chat_id INTEGER,
+  media TEXT,                           -- free | runway | higgsfield
+  content TEXT,                         -- JSON: texto já escrito, para retomar sem escrever (e pagar) de novo
+  expires_at TEXT                       -- rascunho com prazo: depois disso, sai do banco (NULL = sem prazo)
 );
 CREATE TABLE IF NOT EXISTS chat_alias (
   old_id INTEGER PRIMARY KEY,           -- grupo comum autorizado no .env
@@ -171,7 +179,7 @@ def week_topics(week_id: int, status: str | None = None) -> list[dict]:
 
 def recent_titles(limit: int = 40) -> list[str]:
     """Temas já aprovados ou propostos recentemente, para evitar repetição."""
-    rs = rows("SELECT title, status FROM topics ORDER BY id DESC LIMIT ?", limit)
+    rs = rows("SELECT title, status FROM topics WHERE status != 'deleted' ORDER BY id DESC LIMIT ?", limit)
     return [f"{r['title']} ({r['status']})" for r in rs]
 
 
@@ -198,6 +206,44 @@ def update_post(post_id: int, **fields: Any) -> None:
             fields[k] = json.dumps(v, ensure_ascii=False)
     sets = ", ".join(f"{k} = ?" for k in fields)
     execute(f"UPDATE posts SET {sets} WHERE id = ?", *fields.values(), post_id)
+
+
+# ---------- rascunhos ----------
+
+def save_draft(topic_id: int, **fields: Any) -> None:
+    if "content" in fields:
+        fields["content"] = json.dumps(fields["content"], ensure_ascii=False)
+    cols = ", ".join(fields)
+    execute(f"INSERT INTO drafts (topic_id, {cols}) VALUES (?{', ?' * len(fields)}) "
+            f"ON CONFLICT(topic_id) DO UPDATE SET {', '.join(f'{k} = excluded.{k}' for k in fields)}",
+            topic_id, *fields.values())
+
+
+def draft(topic_id: int) -> dict:
+    d = row("SELECT * FROM drafts WHERE topic_id = ?", topic_id) or {}
+    return {**d, "content": json.loads(d["content"])} if d.get("content") else d
+
+
+def keep_draft(topic_id: int) -> None:
+    """O humano retomou o assunto: o prazo de exclusão deixa de valer."""
+    execute("UPDATE drafts SET expires_at = NULL WHERE topic_id = ?", topic_id)
+
+
+def drop_draft(topic_id: int) -> None:
+    execute("DELETE FROM drafts WHERE topic_id = ?", topic_id)
+
+
+def purge_topic(topic_id: int) -> None:
+    """Apaga do banco o tema, as versões do post, o rascunho e as reservas do mesmo pedido.
+    Fica só o número de cada registro, vazio: o SQLite reaproveitaria o id, e um botão antigo do Telegram
+    (ou o custo já gasto) passaria a valer para outro post."""
+    with conn() as c:
+        c.execute("UPDATE posts SET status = 'deleted', content = '{}', photos = '[]', feedback = NULL, "
+                  "render_dir = NULL, metricool = NULL WHERE topic_id = ?", (topic_id,))
+        c.execute("UPDATE topics SET status = 'deleted', title = '', payload = '{}', brief = NULL WHERE id = ? OR "
+                  "(status = 'backlog' AND origin = 'request' AND batch = (SELECT batch FROM topics WHERE id = ?))",
+                  (topic_id, topic_id))
+        c.execute("DELETE FROM drafts WHERE topic_id = ?", (topic_id,))
 
 
 def recent_photos(limit: int = 6) -> list[str]:
